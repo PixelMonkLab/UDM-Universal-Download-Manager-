@@ -19,8 +19,8 @@ import urllib.request
 
 L = "http://127.0.0.1:5757"
 REPO = "https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-"
-SMALL = REPO + "/releases/latest/download/UDM-addon-firefox.zip"
-BIG = REPO + "/releases/latest/download/UDM-Windows.zip"
+SMALL = REPO + "/releases/download/v1.0.0-beta/UDM-addon-firefox.zip"
+BIG = REPO + "/releases/download/v1.0.0-beta/UDM-Windows.zip"
 VIDEO = "https://www.youtube.com/watch?v=jNQXAC9IVRw"     # "Me at the zoo", 19 seconds
 EXE = sys.argv[1]
 fails: list[str] = []
