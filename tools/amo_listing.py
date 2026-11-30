@@ -66,8 +66,17 @@ class Amo:
             sys.exit("AMO_JWT_ISSUER / AMO_JWT_SECRET are not set")
 
     def call(self, method, path, ok=(200, 201, 202, 204), **kw):
-        r = requests.request(method, API + path, headers={"Authorization": "JWT " + jwt(self.iss, self.sec)},
-                             timeout=180, **kw)
+        import re
+        for _ in range(8):
+            for v in (kw.get("files") or {}).values():      # rewind files when sending again
+                v[1].seek(0)
+            r = requests.request(method, API + path, headers={"Authorization": "JWT " + jwt(self.iss, self.sec)},
+                                 timeout=180, **kw)
+            if r.status_code != 429:                         # Mozilla's rate limit: wait as long as it says
+                break
+            wait = int((re.search(r"(\d+) second", r.text) or [0, 60])[1]) + 3
+            print(f"  Mozilla asks to slow down - waiting {wait} s", flush=True)
+            time.sleep(wait)
         if r.status_code not in ok:
             raise RuntimeError(f"{method} {path} -> {r.status_code}: {r.text[:1500]}")
         return r.json() if r.content and r.headers.get("content-type", "").startswith("application/json") else {}
