@@ -436,7 +436,7 @@ async function openExtModal(){
       `<p>${pasteTip}</p><button class="sm" id="cpPath">📋 Copy ${ff?"file":"folder"} location</button> <button class="ghost sm" id="showExt">📂 Show it in ${IS_MAC?"Finder":"Explorer"}</button>`)+
     stepHTML(4,"Done!","<p>UDM opens by itself and this window turns green. "+(ff?"Note: Firefox removes test add-ons when it closes, so repeat this after restarting Firefox.":"Keep the UDM folder where it is.")+"</p>");
   const store=(extPaths&&extPaths.store)||{};
-  const link=ff?store.firefox:(BR.id==="edge"?(store.edge||store.chrome):store.chrome);
+  const link=ff?(store.firefox||store.firefox_xpi):(BR.id==="edge"?(store.edge||store.chrome):store.chrome);
   $("extWhy").classList.toggle("hidden",!!link);
   if(link){
     const storeName=ff?"Firefox":BR.id==="edge"&&store.edge?"Edge Add-ons":"Chrome Web Store";
@@ -444,7 +444,7 @@ async function openExtModal(){
         <a class="btn1" id="oneClick" href="${link}" target="_blank" rel="noopener"
            style="display:inline-block;background:var(--acc);color:#fff;text-decoration:none;font-weight:800;font-size:18px;padding:16px 28px;border-radius:12px">
            ⬇ Add to ${BR.name} – one click</a>
-        <p class="small" style="margin-top:10px">${ff?"Firefox asks once: click <b>Add</b>.":"Opens the "+storeName+": click <b>"+(BR.id==="edge"&&store.edge?"Get":"Add to "+BR.name)+"</b>."}
+        <p class="small" style="margin-top:10px">${ff?(store.firefox?"Firefox asks once: click <b>Add</b>.":"Firefox asks: click <b>Continue to Installation</b>, then <b>Add</b>. It stays installed and updates by itself."):"Opens the "+storeName+": click <b>"+(BR.id==="edge"&&store.edge?"Get":"Add to "+BR.name)+"</b>."}
         ${!ff&&!(BR.id==="edge"&&store.edge)?"<br>The store version has everything except YouTube (store rules). For YouTube too, install manually below.":""}</p></div></div>
       <details style="margin-top:6px"><summary class="small" style="cursor:pointer">Install manually instead (full version)</summary>${manual}</details>`;
   }else{

@@ -36,11 +36,18 @@
   const host = document.createElement("div");
   host.id = "videograb-root";
   const root = host.attachShadow({ mode: "open" });
-  root.innerHTML = `<style>${CSS}</style>
-    <div class="wrap">
-      <div class="menu" part="menu"></div>
-      <button class="pill" title="Download with UDM"><div class="fill"></div><span class="label">⬇ Download</span></button>
-    </div>`;
+  // built with DOM calls (no innerHTML)
+  const mk = (tag, props = {}, kids = []) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) k === "text" ? (e.textContent = v) : e.setAttribute(k, v);
+    kids.forEach(c => e.appendChild(c));
+    return e;
+  };
+  root.appendChild(mk("style", { text: CSS }));
+  root.appendChild(mk("div", { class: "wrap" }, [
+    mk("div", { class: "menu", part: "menu" }),
+    mk("button", { class: "pill", title: "Download with UDM" }, [mk("div", { class: "fill" }), mk("span", { class: "label", text: "⬇ Download" })]),
+  ]));
   const pill = root.querySelector(".pill");
   const fill = root.querySelector(".fill");
   const label = root.querySelector(".label");
@@ -180,7 +187,8 @@
       const h = document.createElement("div");
       h.className = "videograb-mini";
       const r = h.attachShadow({ mode: "open" });
-      r.innerHTML = `<style>${CSS}</style><button class="mini" title="Download with UDM">⬇ Download</button>`;
+      r.appendChild(mk("style", { text: CSS }));
+      r.appendChild(mk("button", { class: "mini", title: "Download with UDM", text: "⬇ Download" }));
       const b = r.querySelector("button");
       let job = null, timer = null;
       const show = () => {

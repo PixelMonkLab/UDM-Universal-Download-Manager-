@@ -970,15 +970,19 @@ class AddonDialog(QDialog):
         self.check()
 
     def clear(self):
+        def drop(w):
+            w.hide()
+            w.setParent(None)
+            w.deleteLater()
         while self.box.count():
             it = self.box.takeAt(0)
             if it.widget():
-                it.widget().deleteLater()
+                drop(it.widget())
             elif it.layout():
                 while it.layout().count():
                     w = it.layout().takeAt(0).widget()
                     if w:
-                        w.deleteLater()
+                        drop(w)
 
     def paint(self):
         self.clear()
@@ -987,6 +991,17 @@ class AddonDialog(QDialog):
         store = self.info.get("store") or {}
         link = store.get("firefox") if ff else (store.get("edge") or store.get("chrome")) if name == "Microsoft Edge" \
             else store.get("chrome")
+        xpi = store.get("firefox_xpi") if ff else ""
+        if ff and xpi:
+            b = QPushButton("⬇ Install in Firefox – stays installed (1 click)")
+            b.setMinimumHeight(44)
+            b.clicked.connect(lambda: self.install_xpi(xpi))
+            self.box.addWidget(b)
+            t = QLabel("Firefox opens and asks to add UDM: click <b>Continue to Installation</b> (if asked), then "
+                       "<b>Add</b>. Signed by Mozilla, so it stays after restarting Firefox and updates by itself.")
+            t.setWordWrap(True)
+            self.box.addWidget(t)
+            return
         if link:
             b = QPushButton(f"⬇ Add to {name} – one click")
             b.setMinimumHeight(44)
@@ -1024,6 +1039,13 @@ class AddonDialog(QDialog):
             self.box.addWidget(g)
         if ff:
             self.box.addWidget(QLabel("Note: Firefox removes test add-ons when it closes – repeat after restarting it."))
+
+    def install_xpi(self, url):
+        try:
+            API.post("/api/open-in-browser", {"browser": "firefox", "url": url})
+            self.status.setText("Firefox is opening – click <b>Add</b> there.")
+        except Exception as e:
+            self.status.setText(f"<span style='color:{ERR.name()}'>{e}</span>")
 
     def copy(self, text):
         QGuiApplication.clipboard().setText(text)

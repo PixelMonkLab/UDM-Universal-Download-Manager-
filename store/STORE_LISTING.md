@@ -8,12 +8,27 @@ Privacy policy URL (all stores ask for it):
 
 ---
 
-## 1. Firefox – one-click install without a store listing (easiest, free)
-1. Make a free account at https://addons.mozilla.org/developers/
-2. **Submit a New Add-on** → choose **"On your own"** (self-distribution, no public listing).
-3. Upload `UDM-addon-firefox.zip`. Mozilla checks and signs it automatically (usually minutes).
-4. Download the signed `.xpi` file and send it to Claude, or attach it to the GitHub Release as `UDM-addon-firefox.xpi`.
-5. From then on, UDM's **Install add-on** button in Firefox installs it in one click.
+## 1. Firefox – permanent, one-click install (free, automatic on every release)
+Firefox only keeps add-ons signed by Mozilla. GitHub Actions gets the add-on signed on every release
+("self-distributed": checked by Mozilla automatically, not shown publicly) and attaches
+`UDM-addon-firefox.xpi` + `firefox-updates.json` to the release. UDM's **Browser add-on → Firefox** button
+then installs it permanently, and Firefox updates it by itself. One-time setup (about 5 minutes):
+
+1. Sign in (or make a free account) at https://addons.mozilla.org/developers/ and accept the
+   developer agreement if it asks.
+2. Open https://addons.mozilla.org/developers/addon/api/key/ → **Generate new credentials**.
+   You get a **JWT issuer** (looks like `user:12345678:123`) and a **JWT secret** (a long code).
+3. On GitHub: the repo → **Settings → Secrets and variables → Actions → New repository secret**:
+   - Name `AMO_JWT_ISSUER`, value: the JWT issuer
+   - Name `AMO_JWT_SECRET`, value: the JWT secret
+4. Get it signed for the current release: **Actions → Build UDM apps → Run workflow**, type the release tag
+   (e.g. `v1.1.0-beta`) → **Run workflow**. New releases are signed automatically from then on.
+
+Keep the secret private (never paste it in an issue or chat). Each add-on version can be signed once, so
+raise the add-on version (`extension-chrome/manifest.json`) before each new release.
+
+Optional, later: a **public** listing on addons.mozilla.org (so people can find UDM there) uses
+`UDM-addon-firefox.zip` (it has no self-update address, which listed add-ons may not have).
 
 ## 2. Microsoft Edge Add-ons (free)
 1. Register at https://partner.microsoft.com/dashboard/microsoftedge (free).

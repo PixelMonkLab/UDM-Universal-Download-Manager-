@@ -767,7 +767,7 @@ ALLOWED_ORIGIN_PREFIXES = ("chrome-extension://", "moz-extension://", "safari-we
                            "extension://")
 LOCAL_HOSTS = {f"127.0.0.1:{APP_PORT}", f"localhost:{APP_PORT}", f"127.0.0.1:{PHONE_PORT}", f"localhost:{PHONE_PORT}"}
 # things a phone must never do on your computer
-LOCAL_ONLY = ("/api/settings", "/api/choose-folder", "/api/open-folder", "/api/open-file", "/api/clear-history",
+LOCAL_ONLY = ("/api/open-in-browser", "/api/settings", "/api/choose-folder", "/api/open-folder", "/api/open-file", "/api/clear-history",
               "/api/phone", "/api/extension", "/api/reveal-extension", "/api/remove", "/api/delete",
               "/api/pause-all", "/api/resume-all", "/api/open-url", "/api/refresh", "/api/quit",
               "/api/show-window", "/api/notify")
@@ -1197,6 +1197,7 @@ def resume_interrupted() -> int:
 
 def startup():
     """Things to do once the server is running (used by the console app and the desktop app)."""
+    threading.Thread(target=store_links, daemon=True).start()     # look up add-on install links in the background
     if get_settings().get("phone_enabled"):
         err = start_phone_server()
         print(f"  Phone access: {'on - ' + phone_info()['url'] if not err else err}", flush=True)
@@ -1549,8 +1550,74 @@ def store_links() -> dict:
         data = load_json(HERE / "store" / "links.json", {}) or load_json(Path(__file__).resolve().parent / "store" / "links.json", {})
     clean = {k: v for k, v in data.items() if k in ("firefox", "edge", "chrome") and isinstance(v, str)
              and v.startswith("https://")}
+    xpi = signed_firefox_addon()
+    if xpi:
+        clean["firefox_xpi"] = xpi
     _LINKS.update(t=time.time(), data=clean)
     return clean
+
+
+def signed_firefox_addon() -> str:
+    """Link to the Mozilla-signed Firefox add-on in the newest release (installs permanently), if there is one."""
+    try:
+        import ssl, urllib.request
+        ctx = ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE") or None)
+        req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/latest",
+                                     headers={"Accept": "application/vnd.github+json", "User-Agent": "UDM"})
+        with urllib.request.urlopen(req, timeout=5, context=ctx) as r:
+            assets = json.load(r).get("assets") or []
+        return next((a["browser_download_url"] for a in assets if a.get("name") == "UDM-addon-firefox.xpi"), "")
+    except Exception:
+        return ""
+
+
+def firefox_path() -> str | None:
+    """Where Firefox is installed (None if it isn't)."""
+    if os.name == "nt":
+        import winreg
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\firefox.exe") as k:
+                    p = winreg.QueryValue(k, None)
+                    if p and Path(p).exists():
+                        return p
+            except OSError:
+                pass
+        for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", ""),
+                     os.environ.get("LOCALAPPDATA", "")):
+            p = Path(base or "-") / "Mozilla Firefox" / "firefox.exe"
+            if p.exists():
+                return str(p)
+        return None
+    if sys.platform == "darwin":
+        for p in ("/Applications/Firefox.app", str(Path.home() / "Applications" / "Firefox.app")):
+            if Path(p).exists():
+                return p
+        return None
+    return shutil.which("firefox")
+
+
+@app.post("/api/open-in-browser")
+def api_open_in_browser():
+    """Open a link in a specific browser (used to install the signed add-on in Firefox)."""
+    data = request.get_json(silent=True) or {}
+    url = str(data.get("url") or "")
+    if not url.startswith("https://"):
+        return jsonify(error="Only https links can be opened"), 400
+    if data.get("browser") != "firefox":
+        webbrowser.open(url)
+        return jsonify(ok=True)
+    ff = firefox_path()
+    if not ff:
+        return jsonify(error="Firefox isn't installed on this computer."), 404
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", "-a", ff, url])
+        else:
+            subprocess.Popen([ff, url], **NO_WINDOW)
+    except Exception as e:
+        return jsonify(error=f"Couldn't open Firefox: {e}"), 500
+    return jsonify(ok=True)
 
 
 @app.get("/api/extension")

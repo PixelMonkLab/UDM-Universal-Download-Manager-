@@ -3,7 +3,9 @@
     python tools/package_addons.py
 
 Creates:
-  UDM-addon-firefox.zip        -> addons.mozilla.org (sign it, then it installs in one click)
+  UDM-addon-firefox.zip        -> addons.mozilla.org public listing (without the self-update address,
+                                  which listed add-ons may not have). The signed, self-distributed
+                                  UDM-addon-firefox.xpi is made by GitHub Actions (tools/sign_firefox.py).
   UDM-addon-edge.zip           -> Microsoft Edge Add-ons (Partner Center)
   UDM-addon-chrome-store.zip   -> Chrome Web Store (YouTube removed: the store doesn't allow it)
   UDM-addon-chrome-manual.zip  -> full version for "Load unpacked" (Chrome, Brave, Opera, Edge)
@@ -66,7 +68,12 @@ def main():
     work.mkdir(parents=True)
     subprocess.run([sys.executable, str(root / "tools" / "build_firefox.py")], check=True)
     print("Packages:")
-    zip_dir(root / "extension-firefox", out / "UDM-addon-firefox.zip")
+    listed = work / "firefox-listed"
+    shutil.copytree(root / "extension-firefox", listed)
+    m = json.loads((listed / "manifest.json").read_text(encoding="utf-8"))
+    m["browser_specific_settings"]["gecko"].pop("update_url", None)
+    (listed / "manifest.json").write_text(json.dumps(m, indent=2, ensure_ascii=False), encoding="utf-8")
+    zip_dir(listed, out / "UDM-addon-firefox.zip")
     zip_dir(chrome, out / "UDM-addon-edge.zip")
     zip_dir(chrome, out / "UDM-addon-chrome-manual.zip")
     make_store_edition(work / "chrome-store")
