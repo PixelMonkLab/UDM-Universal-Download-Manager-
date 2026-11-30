@@ -53,9 +53,24 @@ def amo_get(path_or_url: str, issuer: str, secret: str, raw=False):
 
 def main():
     tag = sys.argv[1] if len(sys.argv) > 1 else ""
-    issuer, secret = os.environ.get("AMO_JWT_ISSUER", ""), os.environ.get("AMO_JWT_SECRET", "")
+    issuer = "".join(os.environ.get("AMO_JWT_ISSUER", "").split())     # ignore pasted spaces / line breaks
+    secret = "".join(os.environ.get("AMO_JWT_SECRET", "").split())
     if not (issuer and secret):
         sys.exit("AMO_JWT_ISSUER / AMO_JWT_SECRET are not set - see store/STORE_LISTING.md")
+    import re
+    if not issuer.startswith("user:") and secret.startswith("user:"):
+        print("The two secrets look swapped - using them the other way round.")
+        issuer, secret = secret, issuer
+    # safe check of the key format (the secret itself is never printed)
+    print(f"JWT issuer looks like user:N:N -> {bool(re.fullmatch(r'user:[0-9]+:[0-9]+', issuer))}; "
+          f"secret: {len(secret)} characters, hex -> {bool(re.fullmatch(r'[0-9a-f]+', secret))}", flush=True)
+    try:   # ask Mozilla who these keys belong to, to give a clear message if they're wrong
+        me = amo_get("/accounts/profile/", issuer, secret)
+        print(f"Mozilla account: {me.get('name') or me.get('username')} (id {me.get('id')})", flush=True)
+    except Exception as e:
+        sys.exit(f"Mozilla didn't accept the API keys ({e}). Generate new credentials at "
+                 "https://addons.mozilla.org/developers/addon/api/key/ and paste the JWT issuer into AMO_JWT_ISSUER "
+                 "and the JWT secret into AMO_JWT_SECRET (GitHub > Settings > Secrets and variables > Actions).")
     manifest = json.loads((SRC / "manifest.json").read_text(encoding="utf-8"))
     addon_id, version = manifest["browser_specific_settings"]["gecko"]["id"], manifest["version"]
     OUT.mkdir(exist_ok=True)
