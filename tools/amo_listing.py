@@ -58,6 +58,10 @@ SCREENSHOTS = [("screenshot-desktop-app.png", "The UDM app: download manager wit
                ("screenshot-4-welcome.png", "Getting started")]
 
 
+class Throttled(Exception):
+    pass
+
+
 class Amo:
     def __init__(self):
         self.iss = "".join(os.environ.get("AMO_JWT_ISSUER", "").split())
@@ -75,6 +79,9 @@ class Amo:
             if r.status_code != 429:                         # Mozilla's rate limit: wait as long as it says
                 break
             wait = int((re.search(r"(\d+) second", r.text) or [0, 60])[1]) + 3
+            if wait > 240:
+                later = f"{round(wait / 3600)} hour(s)" if wait >= 3600 else f"{wait // 60} minutes"
+                raise Throttled(f"Mozilla's limit for this step is reached - try again in about {later}")
             print(f"  Mozilla asks to slow down - waiting {wait} s", flush=True)
             time.sleep(wait)
         if r.status_code not in ok:
@@ -86,60 +93,87 @@ def main():
     amo = Amo()
     manifest = json.loads((ROOT / "extension-firefox" / "manifest.json").read_text(encoding="utf-8"))
     guid, version = manifest["browser_specific_settings"]["gecko"]["id"], manifest["version"]
-    addon = amo.call("GET", f"/addons/addon/{guid}/")
+    addon = amo.call("GET", f"/addons/addon/{guid}/?lang=en-US")
     print(f"Add-on {guid}: slug={addon.get('slug')} status={addon.get('status')} "
           f"listed version={(addon.get('current_version') or {}).get('version')}", flush=True)
+    versions = amo.call("GET", f"/addons/addon/{guid}/versions/?filter=all_with_unlisted").get("results", [])
+    for v in versions[:6]:
+        print(f"  {v['version']:8} {v.get('channel'):9} file={(v.get('file') or {}).get('status')}")
     if "--status" in sys.argv:
-        vs = amo.call("GET", f"/addons/addon/{guid}/versions/?filter=all_with_unlisted")
-        for v in vs.get("results", [])[:6]:
-            print(f"  {v['version']:8} {v.get('channel'):9} file={(v.get('file') or {}).get('status')}")
         return
-
-    # 1. store page texts (done first: a listed version needs a name, summary and category)
     tr = lambda t: {"en-US": t}
-    amo.call("PATCH", f"/addons/addon/{guid}/", json={
-        "name": tr(NAME), "summary": tr(SUMMARY), "description": tr(DESCRIPTION), "categories": CATEGORIES,
-        "slug": SLUG, "default_locale": "en-US", "homepage": tr(REPO_URL), "support_url": tr(REPO_URL + "/issues"),
-    })
-    print("Store page texts saved", flush=True)
-    try:
-        amo.call("PATCH", f"/addons/addon/{guid}/eula_policy/", json={"privacy_policy": tr(PRIVACY)})
-        print("Privacy policy saved", flush=True)
-    except Exception as e:
-        print("WARNING privacy policy:", e, flush=True)
-    with open(ROOT / "store" / "icon-128.png", "rb") as f:
-        amo.call("PATCH", f"/addons/addon/{guid}/", files={"icon": ("icon-128.png", f, "image/png")})
-    print("Icon saved", flush=True)
-    have = amo.call("GET", f"/addons/addon/{guid}/").get("previews") or []
-    for p in have:                      # replace old screenshots
-        amo.call("DELETE", f"/addons/addon/{guid}/previews/{p['id']}/")
+    skipped = []
+
+    def step(name, fn):
+        try:
+            fn()
+            print(name, "- done", flush=True)
+        except Throttled as e:
+            skipped.append(name)
+            print(f"SKIPPED {name}: {e}", flush=True)
+
+    # 1. texts (needed before a listed version can be submitted) - only if not saved yet
+    if addon.get("name") != NAME or not addon.get("categories"):
+        step("Store page texts", lambda: amo.call("PATCH", f"/addons/addon/{guid}/", json={
+            "name": tr(NAME), "summary": tr(SUMMARY), "description": tr(DESCRIPTION), "categories": CATEGORIES,
+            "slug": SLUG, "default_locale": "en-US", "homepage": tr(REPO_URL),
+            "support_url": tr(REPO_URL + "/issues")}))
+    else:
+        print("Store page texts - already saved")
+
+    # 2. the add-on itself, for the public listing (skipped if this version was already submitted)
+    if any(v["version"] == version and v.get("channel") == "listed" for v in versions):
+        print(f"Version {version} is already submitted for the store")
+    elif any(v["version"] == version for v in versions):
+        sys.exit(f"Version {version} is already used (self-distributed). Raise the add-on version in "
+                 "extension-chrome/manifest.json and run this again.")
+    else:
+        zip_path = ROOT / "dist-addons" / "UDM-addon-firefox.zip"
+        with open(zip_path, "rb") as f:
+            up = amo.call("POST", "/addons/upload/", files={"upload": (zip_path.name, f, "application/zip")},
+                          data={"channel": "listed"})
+        for _ in range(120):
+            if up.get("processed"):
+                break
+            time.sleep(5)
+            up = amo.call("GET", f"/addons/upload/{up['uuid']}/")
+        if not up.get("valid"):
+            sys.exit("Mozilla's check failed: " + json.dumps(up.get("validation"), indent=1)[:4000])
+        print(f"Package {version} passed Mozilla's check", flush=True)
+        v = amo.call("POST", f"/addons/addon/{guid}/versions/", json={
+            "upload": up["uuid"], "license": LICENSE,
+            "release_notes": tr("Works with UDM 1.1: opens the UDM desktop app window, permanent Firefox install.")})
+        print(f"SUBMITTED version {v.get('version')} for Mozilla's review "
+              f"(file status: {(v.get('file') or {}).get('status')})", flush=True)
+
+    # 3. extras - each one skipped (not waited for) when Mozilla's limits are reached; run again later
+    step("Privacy policy", lambda: amo.call("PATCH", f"/addons/addon/{guid}/eula_policy/",
+                                            json={"privacy_policy": tr(PRIVACY)}))
+    if not addon.get("icons") or "default" in json.dumps(addon.get("icons")):
+        def icon():
+            with open(ROOT / "store" / "icon-128.png", "rb") as f:
+                amo.call("PATCH", f"/addons/addon/{guid}/", files={"icon": ("icon-128.png", f, "image/png")})
+        step("Icon", icon)
+    previews = sorted(addon.get("previews") or [], key=lambda p: p.get("position") or 0)
     for i, (fname, caption) in enumerate(SCREENSHOTS):
-        with open(ROOT / "store" / fname, "rb") as f:
-            p = amo.call("POST", f"/addons/addon/{guid}/previews/", files={"image": (fname, f, "image/png")})
-        amo.call("PATCH", f"/addons/addon/{guid}/previews/{p['id']}/", json={"caption": tr(caption), "position": i})
-    print(f"{len(SCREENSHOTS)} screenshots saved", flush=True)
+        if i < len(previews):                      # already uploaded: only make sure it has its caption
+            p = previews[i]
+            if not (p.get("caption") or ""):
+                step(f"Caption {i + 1}", lambda p=p, c=caption, i=i: amo.call(
+                    "PATCH", f"/addons/addon/{guid}/previews/{p['id']}/", json={"caption": tr(c), "position": i}))
+            continue
 
-    # 2. upload the package for the public (listed) channel and wait for Mozilla's automatic check
-    zip_path = ROOT / "dist-addons" / "UDM-addon-firefox.zip"
-    with open(zip_path, "rb") as f:
-        up = amo.call("POST", "/addons/upload/", files={"upload": (zip_path.name, f, "application/zip")},
-                      data={"channel": "listed"})
-    for _ in range(120):
-        if up.get("processed"):
-            break
-        time.sleep(5)
-        up = amo.call("GET", f"/addons/upload/{up['uuid']}/")
-    if not up.get("valid"):
-        sys.exit("Mozilla's check failed: " + json.dumps(up.get("validation"), indent=1)[:4000])
-    print(f"Package {version} passed Mozilla's check", flush=True)
+        def shot(fname=fname, caption=caption, i=i):
+            with open(ROOT / "store" / fname, "rb") as f:
+                p = amo.call("POST", f"/addons/addon/{guid}/previews/", files={"image": (fname, f, "image/png")})
+            amo.call("PATCH", f"/addons/addon/{guid}/previews/{p['id']}/", json={"caption": tr(caption), "position": i})
+        step(f"Screenshot {i + 1}", shot)
+        if skipped and skipped[-1].startswith("Screenshot"):
+            break                                  # the limit applies to all screenshots
 
-    # 3. submit the version for review
-    v = amo.call("POST", f"/addons/addon/{guid}/versions/", json={
-        "upload": up["uuid"], "license": LICENSE,
-        "release_notes": tr("Works with UDM 1.1: opens the UDM desktop app window, permanent Firefox install."),
-    })
-    print(f"Submitted version {v.get('version')} for review (file status: {(v.get('file') or {}).get('status')})")
     print(f"Store page (visible after Mozilla's review): https://addons.mozilla.org/firefox/addon/{SLUG}/")
+    if skipped:
+        print("::warning::Not done yet because of Mozilla's limits (run 'Firefox store' again later): " + ", ".join(skipped))
 
 
 if __name__ == "__main__":
