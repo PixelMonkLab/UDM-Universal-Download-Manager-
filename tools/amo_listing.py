@@ -115,8 +115,8 @@ def main():
         amo.call("DELETE", f"/addons/addon/{guid}/previews/{p['id']}/")
     for i, (fname, caption) in enumerate(SCREENSHOTS):
         with open(ROOT / "store" / fname, "rb") as f:
-            amo.call("POST", f"/addons/addon/{guid}/previews/", files={"image": (fname, f, "image/png")},
-                     data={"caption": json.dumps(tr(caption)), "position": str(i)})
+            p = amo.call("POST", f"/addons/addon/{guid}/previews/", files={"image": (fname, f, "image/png")})
+        amo.call("PATCH", f"/addons/addon/{guid}/previews/{p['id']}/", json={"caption": tr(caption), "position": i})
     print(f"{len(SCREENSHOTS)} screenshots saved", flush=True)
 
     # 2. upload the package for the public (listed) channel and wait for Mozilla's automatic check
