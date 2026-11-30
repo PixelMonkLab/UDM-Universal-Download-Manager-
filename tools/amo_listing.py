@@ -90,8 +90,7 @@ def main():
     tr = lambda t: {"en-US": t}
     amo.call("PATCH", f"/addons/addon/{guid}/", json={
         "name": tr(NAME), "summary": tr(SUMMARY), "description": tr(DESCRIPTION), "categories": CATEGORIES,
-        "slug": SLUG, "default_locale": "en-US", "homepage": {"url": tr(REPO_URL)},
-        "support_url": {"url": tr(REPO_URL + "/issues")}, "tags": ["download manager", "video downloader"],
+        "slug": SLUG, "default_locale": "en-US", "homepage": tr(REPO_URL), "support_url": tr(REPO_URL + "/issues"),
     })
     print("Store page texts saved", flush=True)
     try:
