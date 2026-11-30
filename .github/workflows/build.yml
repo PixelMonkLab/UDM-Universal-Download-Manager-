@@ -114,6 +114,43 @@ jobs:
           name: UDM-Mac-${{ matrix.label }}
           path: UDM-Mac-${{ matrix.label }}.zip
 
+  firefox:
+    name: Firefox add-on (check + sign)
+    runs-on: ubuntu-latest
+    env:
+      HAS_AMO_KEYS: ${{ secrets.AMO_JWT_ISSUER != '' && secrets.AMO_JWT_SECRET != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Firefox copy is up to date
+        run: |
+          python tools/build_firefox.py
+          git diff --exit-code -- extension-firefox || { echo "Run: python tools/build_firefox.py and commit extension-firefox/"; exit 1; }
+      - name: Check with Mozilla's add-on checker
+        run: npx --yes web-ext@10 lint --self-hosted --warnings-as-errors --source-dir extension-firefox
+      - name: Sign with Mozilla (installs permanently in Firefox)
+        if: (github.event_name == 'release' || inputs.release_tag != '') && env.HAS_AMO_KEYS == 'true'
+        continue-on-error: true          # never hold back the release because of signing
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: python tools/sign_firefox.py "${{ github.event.release.tag_name || inputs.release_tag }}"
+      - name: No Mozilla keys yet
+        if: env.HAS_AMO_KEYS != 'true'
+        run: echo "::notice::Firefox add-on not signed - add the AMO_JWT_ISSUER and AMO_JWT_SECRET secrets (store/STORE_LISTING.md)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UDM-firefox-signed
+          path: |
+            dist-addons/UDM-addon-firefox.xpi
+            dist-addons/firefox-updates.json
+          if-no-files-found: ignore
+
   packages:
     name: Linux (Python) package + add-ons
     runs-on: ubuntu-latest
@@ -142,7 +179,7 @@ jobs:
   release:
     name: Publish release
     if: github.event_name == 'release' || inputs.release_tag != ''
-    needs: [windows, mac, packages]
+    needs: [windows, mac, packages, firefox]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -155,7 +192,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
         run: |
-          files=$(find out -name '*.zip' | sort)   # screenshots are .png, not attached
+          files=$(find out \( -name '*.zip' -o -name '*.xpi' -o -name 'firefox-updates.json' \) | sort)   # not the screenshots
           echo "$files"
           notes="RELEASE_NOTES.md"; [ -f "$notes" ] || echo "UDM ${TAG}" > "$notes"
           title="UDM ${TAG#v}"; title="${title/-beta/ Beta}"

@@ -100,8 +100,12 @@
   - Pin it: click the puzzle piece in the toolbar, then the pin
     next to UDM.
 
-  Firefox removes test add-ons when it closes - install it again
-  after restarting Firefox. Chrome, Edge and Brave keep it.
+  Firefox: pick Firefox and click "Install in Firefox". Firefox
+  asks "Add UDM?" - click Add (and "Continue to Installation"
+  first if it asks). The add-on is signed by Mozilla, so it stays
+  installed and updates by itself. (Only if that button is missing
+  you get the manual steps - that way Firefox removes it when it
+  closes.) Chrome, Edge and Brave keep the add-on.
 
 
 --------------------------------------------------------------
