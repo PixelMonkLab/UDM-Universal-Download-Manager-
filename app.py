@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import uuid
 import webbrowser
 from pathlib import Path
@@ -138,8 +139,8 @@ import downloader as dl
 yt_dlp, download_range_func, DownloadCancelled = import_engine()
 
 APP_PORT = 5757  # fixed port the browser extension talks to (5000 clashes with macOS AirPlay)
-APP_VERSION = "1.1.0-beta"
-VERSION_LABEL = "1.1.0 Beta"
+APP_VERSION = "1.1.1-beta"
+VERSION_LABEL = "1.1.1 Beta"
 PHONE_PORT = 5758  # used only when "Phone access" is switched on
 HERE = BUNDLE
 DATA_DIR = Path.home() / ".udm"
@@ -1239,6 +1240,161 @@ def _req_headers(data: dict) -> dict:
     if data.get("referer"):
         h["Referer"] = data["referer"]
     return h
+
+
+# ---------- details of a stream / video the add-on found (quality, bitrate, length) ----------
+_STREAM_INFO: dict = {}
+
+
+def _iso_duration(v: str) -> float:
+    m = re.fullmatch(r"P(?:(\d+(?:\.\d+)?)D)?T?(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?",
+                     (v or "").strip())
+    if not m:
+        return 0.0
+    d, h, mi, se = (float(x or 0) for x in m.groups())
+    return d * 86400 + h * 3600 + mi * 60 + se
+
+
+def _hls_attrs(line: str) -> dict:
+    return {k.upper(): v.strip('"') for k, v in re.findall(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)', line.split(":", 1)[1])}
+
+
+def _ffmpeg_probe(url: str, headers: dict) -> dict:
+    """Length, picture size and bitrate as ffmpeg sees them (works for video files and streams)."""
+    ff = ffmpeg_path()
+    if not ff:
+        return {}
+    cmd = [ff, "-hide_banner", "-rw_timeout", "15000000"]
+    hdr = "".join(f"{k}: {v}\r\n" for k, v in headers.items() if k.lower() != "user-agent")
+    if headers.get("User-Agent"):
+        cmd += ["-user_agent", headers["User-Agent"]]
+    if hdr:
+        cmd += ["-headers", hdr]
+    try:
+        out = subprocess.run(cmd + ["-i", url], capture_output=True, text=True, errors="ignore", timeout=25,
+                             **NO_WINDOW).stderr
+    except Exception:
+        return {}
+    info: dict = {}
+    m = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", out)
+    if m:
+        info["duration"] = int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
+    m = re.search(r"Duration:.*?bitrate: (\d+) kb/s", out)
+    if m:
+        info["bitrate"] = int(m[1]) * 1000
+    v = re.search(r"Stream #.*Video: (\w+).*?, (\d{2,5})x(\d{2,5})[^\n]*", out)
+    if v:
+        info.update(codec=v[1], width=int(v[2]), height=int(v[3]))
+        fps = re.search(r"([\d.]+) fps", v[0])
+        if fps:
+            info["fps"] = float(fps[1])
+    return info
+
+
+def stream_info(url: str, headers: dict) -> dict:
+    """What's in a found stream or video: kind, length, live or not, and each quality with its bitrate."""
+    key = (url, headers.get("Referer", ""))
+    hit = _STREAM_INFO.get(key)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    info: dict = {"variants": [], "duration": 0, "live": False}
+    path = url.split("?")[0].lower()
+    text = ""
+    if not re.search(r"\.(mp4|m4v|webm|mov|mkv)$", path):
+        try:
+            with dl._open(url, headers, timeout=15) as r:
+                ct = (r.headers.get("Content-Type") or "").lower()
+                if "mpegurl" in ct or "dash" in ct or "xml" in ct or re.search(r"\.(m3u8|mpd)$", path) \
+                        or int(r.headers.get("Content-Length") or 0) < 3_000_000:
+                    text = r.read(3_000_000).decode("utf-8", "ignore")
+        except Exception as e:
+            info["error"] = str(e)
+    if text.lstrip().startswith("#EXTM3U"):
+        info["kind"] = "HLS stream"
+        lines = [l.strip() for l in text.splitlines()]
+        media_pl = None
+        for i, l in enumerate(lines):
+            if l.startswith("#EXT-X-STREAM-INF"):
+                a = _hls_attrs(l)
+                w, h = (a.get("RESOLUTION", "x").split("x") + [""])[:2]
+                uri = next((x for x in lines[i + 1:] if x and not x.startswith("#")), "")
+                info["variants"].append({"width": int(w or 0), "height": int(h or 0),
+                                         "bandwidth": int(a.get("AVERAGE-BANDWIDTH") or a.get("BANDWIDTH") or 0),
+                                         "fps": float(a.get("FRAME-RATE") or 0) or None, "codecs": a.get("CODECS", ""),
+                                         "url": urllib.parse.urljoin(url, uri)})
+        if info["variants"]:      # a master playlist: read one quality's playlist for the length
+            best = max(info["variants"], key=lambda v: (v["height"], v["bandwidth"]))
+            try:
+                with dl._open(best["url"], headers, timeout=15) as r:
+                    media_pl = r.read(3_000_000).decode("utf-8", "ignore")
+            except Exception:
+                media_pl = None
+        else:
+            media_pl = text
+        if media_pl:
+            info["duration"] = round(sum(float(x) for x in re.findall(r"#EXTINF:([\d.]+)", media_pl)), 2)
+            info["live"] = "#EXT-X-ENDLIST" not in media_pl and "#EXT-X-PLAYLIST-TYPE:VOD" not in media_pl
+        if not info["variants"]:  # a single-quality playlist: ffmpeg tells its picture size
+            p = _ffmpeg_probe(url, headers)
+            if p.get("height"):
+                bw = p.get("bitrate", 0)
+                seg = re.search(r"#EXTINF:([\d.]+)[^\n]*\n(?:#[^\n]*\n)*([^#\s][^\n]*)", media_pl or "")
+                if not bw and seg and float(seg[1]) > 0:          # bitrate from the size of the first piece
+                    try:
+                        size = dl.probe(urllib.parse.urljoin(url, seg[2].strip()), headers).get("size") or 0
+                        bw = int(size * 8 / float(seg[1]))
+                    except Exception:
+                        pass
+                info["variants"].append({"width": p["width"], "height": p["height"], "bandwidth": bw,
+                                         "fps": p.get("fps"), "codecs": p.get("codec", "")})
+    elif "<MPD" in text[:5000]:
+        info["kind"] = "DASH stream"
+        mpd = re.search(r"<MPD\b[^>]*>", text)
+        head = mpd[0] if mpd else ""
+        info["live"] = 'type="dynamic"' in head
+        m = re.search(r'mediaPresentationDuration="([^"]+)"', head)
+        info["duration"] = round(_iso_duration(m[1]), 2) if m else 0
+        for rep in re.finditer(r"<Representation\b[^>]*>", text):
+            r0 = rep[0]
+            h = re.search(r'\bheight="(\d+)"', r0)
+            if not h:
+                continue                                   # audio
+            g = lambda k: (re.search(rf'\b{k}="([^"]+)"', r0) or [None, None])[1]
+            fr = g("frameRate") or ""
+            fps = (lambda a, b=1: float(a) / float(b))(*fr.split("/")) if fr else None
+            info["variants"].append({"width": int(g("width") or 0), "height": int(h[1]),
+                                     "bandwidth": int(g("bandwidth") or 0), "fps": fps, "codecs": g("codecs") or ""})
+    else:
+        info["kind"] = "Video file"
+        p = _ffmpeg_probe(url, headers)
+        info["duration"] = round(p.get("duration", 0), 2)
+        if p.get("height"):
+            info["variants"].append({"width": p["width"], "height": p["height"], "bandwidth": p.get("bitrate", 0),
+                                     "fps": p.get("fps"), "codecs": p.get("codec", "")})
+        try:
+            info["size"] = dl.probe(url, headers).get("size") or 0
+        except Exception:
+            pass
+    # one entry per height (keep the best bitrate), best first
+    info["parts"] = [v.pop("url") for v in info["variants"] if v.get("url")]   # the single-quality playlists
+    best_by_h: dict = {}
+    for v in info["variants"]:
+        if v["height"] and v["bandwidth"] >= best_by_h.get(v["height"], {}).get("bandwidth", -1):
+            best_by_h[v["height"]] = v
+    info["variants"] = sorted(best_by_h.values(), key=lambda v: -v["height"])
+    if info["variants"] or info["duration"]:
+        info.pop("error", None)
+        _STREAM_INFO[key] = (time.time(), info)
+    return info
+
+
+@app.post("/api/stream-info")
+def api_stream_info():
+    data = request.get_json(silent=True) or {}
+    url = str(data.get("url") or "")
+    if not re.match(r"^https?://", url):
+        return jsonify(error="Not a web link"), 400
+    return jsonify(stream_info(url, _req_headers(data)))
 
 
 def refresh_job(job: dict, new_url: str, data: dict) -> tuple[bool, str]:

@@ -1,6 +1,14 @@
-## UDM – Universal **Download** Manager · v1.1.0 Beta
+## UDM – Universal **Download** Manager · v1.1.1 Beta
 
-### 🆕 What's new in 1.1.0
+### 🆕 What's new in 1.1.1
+- **Every browser download goes to UDM**, any file type (images, web pages, text and more), not only some. Only files the web page creates itself (blob links) stay in the browser.
+- **Download catching is more reliable**, even when the add-on was asleep in the background: a second safety net takes over a download a moment later if the first catch was missed.
+- **"UDM isn't running" notice:** if the UDM app is closed, the add-on tells you instead of silently leaving the download to the browser. The UDM app now starts with your computer by default (you can turn this off in Options → App).
+- **Found videos show their details:** the video's **name**, **quality** (e.g. 360p – 1080p), **bitrate** (e.g. 5.6 Mbps) and **length**, or "Live". A **quality picker** lets you choose which resolution to download, and the file is saved under the video's name.
+- Fixed: the main playlist of a stream (the one with all the qualities) could go missing from the list.
+- Firefox add-on: signed by Mozilla, so it stays installed and updates itself.
+
+### What's new in 1.1.0
 - **A real desktop app for Windows and Mac.** UDM now has its own native window, so you no longer need a browser tab. No Python needed on Mac any more either.
 - **Keeps downloading when you close the window.** UDM stays in the tray (Windows) or the menu bar (Mac).
 - **Quitting pauses your downloads**, and they **continue by themselves** the next time you open UDM. Downloads you stopped yourself stay stopped.

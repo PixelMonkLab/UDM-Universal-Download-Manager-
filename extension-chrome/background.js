@@ -142,14 +142,21 @@ const SEGMENT_RE = /\.(ts|m4s|m4a|m4v\?.*range|aac|vtt|webvtt|srt|key|jpg|png|gi
 const SKIP_HOSTS = /(googlevideo\.com|doubleclick\.net|googlesyndication|google-analytics|facebook\.com\/tr)/i;
 const media = {};            // tabId -> [{url, kind, size, ts, page}]
 
-async function loadMedia(tabId) {
-  if (media[tabId]) return media[tabId];
-  try {
-    const k = "media_" + tabId;
-    const r = api.storage.session ? await api.storage.session.get(k) : {};
-    media[tabId] = r[k] || [];
-  } catch (e) { media[tabId] = []; }
-  return media[tabId];
+const mediaLoading = {};     // tabId -> promise, so two streams found at the same moment share one list
+function loadMedia(tabId) {
+  if (media[tabId]) return Promise.resolve(media[tabId]);
+  if (!mediaLoading[tabId]) {
+    mediaLoading[tabId] = (async () => {
+      try {
+        const k = "media_" + tabId;
+        const r = api.storage.session ? await api.storage.session.get(k) : {};
+        if (!media[tabId]) media[tabId] = r[k] || [];
+      } catch (e) { if (!media[tabId]) media[tabId] = []; }
+      delete mediaLoading[tabId];
+      return media[tabId];
+    })();
+  }
+  return mediaLoading[tabId];
 }
 function storeMedia(tabId) {
   try { api.storage.session && api.storage.session.set({ ["media_" + tabId]: media[tabId] || [] }); } catch (e) {}
@@ -195,7 +202,13 @@ api.webRequest && api.webRequest.onHeadersReceived.addListener(async (d) => {
 }, { urls: ["<all_urls>"], types: ["xmlhttprequest", "media", "other", "object"] }, ["responseHeaders"]);
 
 api.tabs.onUpdated.addListener((tabId, info) => {
-  if (info.status === "loading" && info.url) { media[tabId] = []; storeMedia(tabId); }
+  // a new page: forget the old page's videos (but keep any this new page already loaded - this notice can come late)
+  if (info.status === "loading" && info.url) {
+    const now = Date.now();
+    media[tabId] = (media[tabId] || []).filter(x => x.page === info.url || now - x.ts < 2000);
+    media[tabId].forEach(x => { x.page = info.url; });
+    storeMedia(tabId);
+  }
 });
 api.tabs.onRemoved.addListener((tabId) => {
   delete media[tabId];
@@ -209,6 +222,41 @@ function bestMedia(list) {
   if (master) return master;
   return list.slice().sort((a, b) => (b.size || 0) - (a.size || 0))[0];
 }
+// Quality, bitrate and length of a found stream/video - read by the UDM app (with this site's login + page)
+const infoCache = new Map();
+async function mediaInfo(url, page) {
+  const hit = infoCache.get(url);
+  if (hit && Date.now() - hit.t < 600000) return hit.info;
+  const info = await VG.call("/api/stream-info", {
+    url, referer: page || "", headers: { Cookie: await cookieHeader(url), user_agent: navigator.userAgent },
+  }, 40000);
+  if (!info.error) infoCache.set(url, { t: Date.now(), info });
+  return info;
+}
+
+// The video's name (and what's playing) as shown on the page
+async function pageVideo(tabId) {
+  if (!api.scripting) return {};
+  try {
+    const [r] = await api.scripting.executeScript({ target: { tabId }, func: () => {
+      const meta = n => (document.querySelector(`meta[property="${n}"],meta[name="${n}"]`) || {}).content || "";
+      const vids = [...document.querySelectorAll("video")]
+        .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight);
+      const v = vids[0];
+      const fromVideo = v ? (v.getAttribute("title") || v.getAttribute("aria-label") || v.dataset.title || "") : "";
+      const h1 = ((document.querySelector("h1") || {}).innerText || "").trim();
+      return { videoTitle: fromVideo.trim(), og: meta("og:title").trim() || meta("twitter:title").trim(),
+               h1: h1.length < 200 ? h1 : "", title: document.title || "",
+               duration: v && isFinite(v.duration) ? v.duration : 0,
+               width: v ? v.videoWidth : 0, height: v ? v.videoHeight : 0 };
+    } });
+    const p = (r && r.result) || {};
+    const site = (t) => t.replace(/\s+[-|–—:]\s+[^-|–—:]{2,40}$/, "").trim();   // drop " - SiteName"
+    p.name = p.videoTitle || p.og || p.h1 || site(p.title || "");
+    return p;
+  } catch (e) { return {}; }
+}
+
 async function downloadMedia(item, opts = {}, source = "popup") {
   const name = (opts.filename || item.title || "").replace(/[\\/:*?"<>|]/g, "_").slice(0, 100);
   return startDownload(item.url, Object.assign({ referer: item.page, filename: name, title: item.title }, opts), source);
@@ -257,7 +305,8 @@ async function appIsOnline() {
 
 // ---------- take over browser downloads, like IDM ----------
 const handedOver = new Set();          // links we gave back to the browser (don't take them again)
-const SKIP_DEFAULT = "jpg jpeg png gif webp svg ico bmp avif heic html htm mhtml php asp aspx json xml css js txt";
+const SKIP_DEFAULT = "";   // every file type goes to UDM (a skip list can still be set in storage as catch_skip)
+const seenDownloads = new Set();     // download ids already looked at (both catch paths below use this)
 
 async function logTakeover(entry) {
   try {
@@ -279,19 +328,27 @@ function decide(s, name, mime, url) {
     return (types.includes("*") || (e && types.includes(e))) ? null : `.${e || "?"} isn't in your list of file types`;
   }
   const skip = (s.catch_skip ?? SKIP_DEFAULT).toLowerCase().split(/[\s,]+/).filter(Boolean);
-  if (e && skip.includes(e)) return `.${e} files are left to the browser (images/web pages)`;
-  if (!e && /^(image\/|text\/html)/.test(mime || "")) return "image or web page";
-  return null;   // take it
+  if (e && skip.includes(e)) return `.${e} files are left to the browser (your skip list)`;
+  return null;   // take it - every kind of file
 }
 
+let toldNotRunning = 0;
 async function handleBrowserDownload(item, name) {
   const url = item.finalUrl || item.url || "";
+  if (seenDownloads.has(item.id)) return false;
+  seenDownloads.add(item.id);
   if (handedOver.has(url) || (item.byExtensionId && item.byExtensionId === api.runtime.id)) return false;
   const s = await VG.getSettings();
   const why = decide(s, name, item.mime, url);
   if (why) { if (s.catch_downloads) logTakeover({ name: name || url, taken: false, why }); return false; }
+  appCheckedAt = 0;                       // always ask the app fresh for a real download
   if (!(await appIsOnline())) {
     logTakeover({ name, taken: false, why: "the UDM app isn't running" });
+    if (Date.now() - toldNotRunning > 10 * 60000) {      // say it, at most every 10 minutes
+      toldNotRunning = Date.now();
+      notifyBasic("vg-notrunning", "UDM isn't running",
+        `Your browser is downloading ${name || "this file"} itself. Open UDM to have downloads go to UDM.`);
+    }
     return false;
   }
   try { await api.downloads.cancel(item.id); } catch (e) {}
@@ -319,6 +376,17 @@ if (api.downloads && api.downloads.onDeterminingFilename) {
     const name = (item.filename || "").split(/[\\/]/).pop();
     handleBrowserDownload(item, name).catch(() => {}).finally(() => { try { suggest(); } catch (e) {} });
     return true;   // we answer asynchronously
+  });
+  // Safety net: if that step was missed (e.g. the add-on was just waking up), catch the download a moment later
+  api.downloads.onCreated.addListener((item) => {
+    if (!/^https?:/i.test(item.finalUrl || item.url || "")) return;
+    setTimeout(async () => {
+      if (seenDownloads.has(item.id)) return;
+      const [now] = await api.downloads.search({ id: item.id }).catch(() => []);
+      if (!now || now.state !== "in_progress") return;           // finished, cancelled or already taken
+      // only the real file name; if the browser doesn't know it yet, UDM gets it from the website
+      handleBrowserDownload(now, (now.filename || "").split(/[\\/]/).pop()).catch(() => {});
+    }, 1000);
   });
 } else if (api.downloads) {
   // Firefox: the file name is already known when the download starts
@@ -373,6 +441,8 @@ async function handle(msg, sender) {
       const list = await loadMedia(msg.tabId);
       return { media: list, best: list.length ? bestMedia(list).url : null };
     }
+    case "mediaInfo":  return mediaInfo(msg.url, msg.page || "");
+    case "pageVideo":  return pageVideo(msg.tabId);
     case "downloadMedia": {
       const list = await loadMedia(msg.tabId);
       const item = Object.assign({ url: msg.url, page: msg.page || "", title: msg.title || "" },

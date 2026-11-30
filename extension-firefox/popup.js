@@ -8,7 +8,7 @@ let settings = Object.assign({}, VG.DEFAULTS);
 let info = null, currentTab = null, foundKey = "", online = false, filter = "all";
 
 document.body.classList.add(MODE);
-function show(id, on) { $(id).classList.toggle("hidden", !on); }
+function show(id, on) { (typeof id === "string" ? $(id) : id).classList.toggle("hidden", !on); }
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function fmtSize(b) { if (!b) return ""; const u = ["B", "KB", "MB", "GB"]; let i = 0; while (b >= 1024 && i < 3) { b /= 1024; i++; } return b.toFixed(i > 1 ? 1 : 0) + " " + u[i]; }
 function shortName(u) { try { const x = new URL(u); return decodeURIComponent(x.pathname.split("/").filter(Boolean).slice(-2).join("/")) || x.hostname; } catch (e) { return u; } }
@@ -161,6 +161,16 @@ $("dl").onclick = async () => {
   setTimeout(() => $("dl").disabled = false, 800);
 };
 
+function fmtDur(sec) {
+  sec = Math.round(sec || 0); if (!sec) return "";
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), x = sec % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0");
+}
+function fmtRate(bps) { return !bps ? "" : bps >= 1e6 ? (bps / 1e6).toFixed(1) + " Mbps" : Math.round(bps / 1e3) + " kbps"; }
+function qLabel(v) { return v.height + "p" + (v.fps && v.fps > 31 ? Math.round(v.fps) : ""); }
+
+let pageInfo = {};
+const infoByUrl = {};
 async function refreshFound() {
   if (!currentTab) return;
   let r; try { r = await VG.send({ type: "media", tabId: currentTab.id }); } catch (e) { return; }
@@ -170,27 +180,81 @@ async function refreshFound() {
   show("found", list.length > 0);
   $("foundN").textContent = list.length ? list.length + " found" : "";
   const box = $("foundList"); box.textContent = "";
-  for (const m of list) {
+  const pageKey = currentTab.id + " " + currentTab.url;
+  if (list.length && pageInfo.key !== pageKey) {          // read the video's name from this page (again per tab)
+    try { pageInfo = await VG.send({ type: "pageVideo", tabId: currentTab.id }) || {}; } catch (e) { pageInfo = {}; }
+    pageInfo.key = pageKey;
+  }
+  const sorted = list.slice().sort((a, b) => (b.url === r.best) - (a.url === r.best));   // the best guess first
+  for (const m of sorted) {
+    const name = pageInfo.name || m.title || currentTab.title || shortName(m.url);
     const row = el("div", "media");
     const top = el("div", "mt");
     top.append(el("span", "kind" + (m.url === r.best ? " best" : ""), (m.url === r.best ? "★ " : "") + m.kind));
-    const nm = el("span", "nm", shortName(m.url)); nm.title = m.url; top.append(nm);
-    if (m.size) top.append(el("span", "muted", fmtSize(m.size)));
+    const nm = el("span", "nm vname", name); nm.title = name + "\n" + m.url; top.append(nm);
+    const spec = el("div", "spec muted", "⏳ Reading quality…");
+    const src = el("div", "src muted", shortName(m.url)); src.title = m.url;
     const acts = el("div", "ma");
+    const qsel = el("select", "qsel hidden");
     const d = el("button", "sm", "⬇ Download");
     d.onclick = async () => {
       d.disabled = true;
       try {
-        await VG.send({ type: "downloadMedia", tabId: currentTab.id, url: m.url, page: m.page, title: m.title,
-                        opts: { title: m.title || currentTab.title } });
+        const opts = { title: name, filename: name };
+        if (qsel.value) opts.quality = qsel.value;
+        await VG.send({ type: "downloadMedia", tabId: currentTab.id, url: m.url, page: m.page, title: name, opts });
         openTab("mgr");
       } catch (e) { $("perr").textContent = e.message; show("perr", true); }
       setTimeout(() => d.disabled = false, 800);
     };
     const t = el("button", "link", "✂ Trim / more options");
-    t.onclick = () => VG.send({ type: "openApp", url: m.url, referer: m.page, name: currentTab.title || "" }).catch(() => {});
-    acts.append(d, t);
-    row.append(top, acts); box.append(row);
+    t.onclick = () => VG.send({ type: "openApp", url: m.url, referer: m.page, name }).catch(() => {});
+    acts.append(qsel, d, t);
+    row.append(top, spec, src, acts); box.append(row);
+    row.dataset.url = m.url.split("?")[0];
+    paintInfo(m, spec, qsel).then(hideParts);
+  }
+}
+
+// A stream with several qualities lists its single-quality playlists too: show those as part of it, not again
+function hideParts() {
+  const parts = new Set();
+  for (const u in infoByUrl) for (const x of (infoByUrl[u].parts || [])) parts.add(x.split("?")[0]);
+  let n = 0;
+  document.querySelectorAll("#foundList .media").forEach(row => {
+    const hide = parts.has(row.dataset.url);
+    row.classList.toggle("hidden", hide); if (!hide) n++;
+  });
+  $("foundN").textContent = n ? n + " found" : "";
+}
+
+async function paintInfo(m, spec, qsel) {
+  let info = infoByUrl[m.url];
+  if (!info) {
+    try { info = await VG.send({ type: "mediaInfo", url: m.url, page: m.page }); } catch (e) { info = { error: e.message }; }
+    if (!info.error) infoByUrl[m.url] = info;
+  }
+  const vs = info.variants || [];
+  const parts = [];
+  if (vs.length) {
+    const best = vs[0];
+    parts.push(vs.length > 1 ? `${qLabel(vs[vs.length - 1])} – ${qLabel(best)}` : qLabel(best));
+    if (best.bandwidth) parts.push(fmtRate(best.bandwidth));
+  } else if (pageInfo.height) parts.push(pageInfo.height + "p");     // what the page is playing
+  if (info.live) parts.push("🔴 Live");
+  else if (info.duration || pageInfo.duration) parts.push("⏱ " + fmtDur(info.duration || pageInfo.duration));
+  if (m.size || info.size) parts.push(fmtSize(m.size || info.size));
+  spec.textContent = parts.length ? parts.join(" · ")
+    : info.error ? "Couldn't read the quality" + (/isn't running|fetch|Failed/i.test(info.error) ? " (is UDM running?)" : "") : "";
+  if (vs.length > 1) {
+    qsel.textContent = "";
+    for (const v of vs) {
+      const o = el("option", "", qLabel(v) + (v.bandwidth ? " · " + fmtRate(v.bandwidth) : ""));
+      o.value = String(v.height); qsel.append(o);
+    }
+    qsel.value = String(vs[0].height);
+    qsel.title = "Quality to download";
+    show(qsel, true);
   }
 }
 

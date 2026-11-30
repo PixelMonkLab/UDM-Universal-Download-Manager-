@@ -1716,6 +1716,17 @@ def main(qapp: QApplication | None = None, splash=None):
             lambda st: win.bring_to_front() if st == Qt.ApplicationState.ApplicationActive and not win.isVisible()
             and not win.quitting else None)
     threading.Thread(target=core.startup, daemon=True).start()
+    # Like IDM: the installed app starts with the computer (once, on its first launch), so browser downloads
+    # can always be handed to it. Can be switched off in Options > App.
+    if (getattr(sys, "frozen", False) or "__compiled__" in globals()) and not selftest \
+            and not core.get_settings().get("login_default_done"):
+        try:
+            API.post("/api/settings", {"start_at_login": True})
+        except Exception as e:
+            log("start at login (first run):", e)
+        s = core.get_settings()
+        s["login_default_done"] = True
+        core.save_json(core.SETTINGS_FILE, s)
     qapp.aboutToQuit.connect(lambda: core.pause_all_for_quit(5) if not win.quitting else None)
     log(f"UDM {core.VERSION_LABEL} started ({sys.platform}, tray={TRAY is not None})")
 
