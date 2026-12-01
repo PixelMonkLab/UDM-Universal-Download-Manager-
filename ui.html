@@ -85,7 +85,10 @@ code.k{background:#0f1218;border:1px solid var(--line);border-radius:6px;padding
 .src{font-size:11px;color:var(--mute);margin-left:6px}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1f9d55;color:#fff;padding:12px 18px;border-radius:12px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.4);z-index:60;display:none}
 .foot a{color:var(--acc)}
+.updbar{display:none;margin:0 0 14px;padding:10px 14px;border-radius:10px;background:#123a66;color:#dbeaff;font-size:14px}
+.updbar a{color:#7cc4ff;font-weight:700;margin-left:6px}
 </style></head><body><div class="wrap">
+<div class="updbar" id="updbar"></div>
 <div class="top"><img src="/favicon.png" alt="" style="width:40px;height:40px"><h1>U<span>DM</span></h1><span style="color:var(--mute);font-size:15px">Universal <b style="font-weight:800;color:#3aa0ff">Download</b> Manager</span><span class="ver">v{{VERSION}}</span>
   <div class="topbtns">
     <a class="pill" href="/manager" style="text-decoration:none;color:var(--txt);background:var(--acc);border-color:var(--acc)">🗂 Download Manager</a>
@@ -494,4 +497,13 @@ document.querySelectorAll(".modal").forEach(m=>m.addEventListener("click",e=>{if
   if(location.hash==="#phone")$("phoneBtn").click();
   if(location.hash==="#addon")$("extBtn").click();
 })();
+
+// a newer UDM on GitHub? (the browser version can't update itself, so it links to the download)
+fetch("/api/update-check").then(r => r.json()).then(u => {
+  if (!u || !u.newer) return;
+  const bar = document.getElementById("updbar");
+  bar.textContent = "⬆ UDM " + String(u.version).replace(/-(\w+)$/, (m, b) => " " + b[0].toUpperCase() + b.slice(1)) + " is available.";
+  const a = document.createElement("a"); a.href = u.url; a.target = "_blank"; a.textContent = "Download it";
+  bar.append(a); bar.style.display = "block";
+}).catch(() => {});
 </script></body></html>

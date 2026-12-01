@@ -298,9 +298,33 @@ let appOnline = false, appCheckedAt = 0;
 async function appIsOnline() {
   // remember "running" for 15 s, but re-check quickly when it wasn't running
   if (Date.now() - appCheckedAt < (appOnline ? 15000 : 3000)) return appOnline;
-  try { await VG.call("/api/ping", undefined, 1500); appOnline = true; } catch (e) { appOnline = false; }
+  try {
+    const p = await VG.call("/api/ping", undefined, 1500); appOnline = true;
+    reloadIfAppHasNewer(p.addon_version);
+  } catch (e) { appOnline = false; }
   appCheckedAt = Date.now();
   return appOnline;
+}
+
+// After UDM updates, its add-on folder has newer files: a manually installed add-on reloads itself from them
+// (once per version). Store installs and the signed Firefox add-on update through their store instead.
+function newerVersion(a, b) {
+  const x = String(a || "").split(".").map(Number), y = String(b || "").split(".").map(Number);
+  for (let i = 0; i < 4; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); }
+  return false;
+}
+async function reloadIfAppHasNewer(appVersion) {
+  try {
+    const mine = api.runtime.getManifest().version;
+    if (!appVersion || !newerVersion(appVersion, mine)) return;
+    const self = api.management && api.management.getSelf ? await api.management.getSelf() : null;
+    if (!self || self.installType !== "development") return;        // only unpacked (manual) installs
+    const { reloaded_for } = await api.storage.local.get("reloaded_for");
+    if (reloaded_for === appVersion) return;                          // tried already: don't loop
+    await api.storage.local.set({ reloaded_for: appVersion });
+    console.log("UDM: newer add-on files from the app (" + appVersion + "), reloading");
+    setTimeout(() => api.runtime.reload(), 300);
+  } catch (e) {}
 }
 
 // ---------- take over browser downloads, like IDM ----------
