@@ -178,12 +178,12 @@ jobs:
 
   release:
     name: Publish release
-    # Publish what was built even if GitHub couldn't run a Mac build (no free Macs = "cancelled").
-    # A real test failure anywhere still stops the release. Re-run later to add the missing Mac file.
+    # Publish what was built even when GitHub couldn't run a Mac build (no free Macs - GitHub reports that
+    # as a failure too). Safe: an app's download file is only made after all of its tests passed, so a Mac
+    # that failed or never ran just has no file here. Re-run with the release tag later to add it.
     if: >-
       always() && (github.event_name == 'release' || inputs.release_tag != '')
       && needs.windows.result == 'success' && needs.packages.result == 'success'
-      && (needs.mac.result == 'success' || needs.mac.result == 'cancelled')
     needs: [windows, mac, packages, firefox]
     runs-on: ubuntu-latest
     steps:
