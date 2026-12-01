@@ -41,6 +41,7 @@ No Python needed. Closing the window keeps downloads going in the tray / menu ba
 | Part | What it is |
 |---|---|
 | `udm_main.py`, `udm_qt.py` | The desktop app (native windows, tray / menu bar) |
+| `udm_update.py` | Automatic updates from GitHub releases |
 | `app.py`, `downloader.py` | The download engine (also serves the add-on and the phone at http://127.0.0.1:5757) |
 | `ui.html`, `manager.html`, `mobile.html` | Browser version (run with Python) and the phone page |
 | `extension-chrome/`, `extension-firefox/` | The browser add-on (Download button, side panel, takes over browser downloads) |
@@ -54,6 +55,7 @@ No Python needed. Closing the window keeps downloads going in the tray / menu ba
 - **Video downloader:** quality up to 4K, MP3/M4A/WAV, trim, subtitles, cover art, batch, plays in QuickTime and Windows player.
 - **Desktop app:** native windows on Windows and Mac, keeps downloading in the tray / menu bar, quitting pauses downloads and they continue on the next start, optional start at login.
 - **Download Manager (like IDM):** any file, multi-connection with work stealing, pause and resume (even after a restart), queue, speed limit, categories, right-click menu, live parts map, drag and drop.
+- **Automatic updates:** UDM updates itself from the newest GitHub release (checked, with SHA-256 fingerprint) and shows what's new after restarting.
 - **Refresh download address (like IDM):** when a link expires, UDM asks for a fresh one and continues where it stopped.
 - **Browser add-on:** guided install from the app, a welcome page that opens by itself, docks in the side panel, start/finish notifications, takes over browser downloads (with your login), right-click menus, keyboard shortcuts.
 - **Phone:** scan a QR code; the phone uses your computer to download, then saves the file (same Wi-Fi). Protected by a secret key.

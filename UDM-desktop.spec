@@ -10,7 +10,7 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 OUT = Path(os.environ["UDM_NATIVE_OUT"])
 IS_MAC = sys.platform == "darwin"
 
-datas = [("store/links.json", "store"), ("extension-chrome", "extension-chrome"),
+datas = [("RELEASE_NOTES.md", "."), ("store/links.json", "store"), ("extension-chrome", "extension-chrome"),
          ("extension-firefox", "extension-firefox")]
 binaries = []
 hiddenimports = [h for h in (OUT / "hiddenimports.txt").read_text().split() if h]

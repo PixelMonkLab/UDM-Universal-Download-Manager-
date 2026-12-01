@@ -69,6 +69,74 @@ def wait(job_id, until=("done", "error", "cancelled"), secs=180):
     return j
 
 
+def update_test():
+    import hashlib
+    import http.server
+    import shutil
+    import tempfile
+    import threading
+    exe = os.path.abspath(EXE)
+    rel = tempfile.mkdtemp(prefix="udm-rel-")
+    if sys.platform == "darwin":
+        app = exe.split(".app/")[0] + ".app"
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", app, os.path.join(rel, "UDM-Test.zip")], check=True)
+    else:
+        base = os.path.dirname(exe)
+        shutil.make_archive(os.path.join(rel, "UDM-Test"), "zip", os.path.dirname(base), os.path.basename(base))
+    z = os.path.join(rel, "UDM-Test.zip")
+    os.environ.update(UDM_UPDATE_API="http://127.0.0.1:8799/latest.json", UDM_UPDATE_ASSET="UDM-Test.zip",
+                      UDM_UPDATE_PRETEND="0.0.1")         # the running app thinks it is old
+    p = start_app()
+    version = call("/api/ping").get("version") or "9.9.9"
+    with open(os.path.join(rel, "latest.json"), "w") as f:
+        json.dump({"tag_name": "v" + version, "name": "test", "html_url": "http://127.0.0.1:8799/",
+                   "body": "### What's new\n- update test", "assets": [{
+                       "name": "UDM-Test.zip", "size": os.path.getsize(z),
+                       "digest": "sha256:" + hashlib.sha256(open(z, "rb").read()).hexdigest(),
+                       "browser_download_url": "http://127.0.0.1:8799/UDM-Test.zip"}]}, f)
+    handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=rel, **k)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 8799), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    info = call("/api/update-check?force=1")
+    check("update found", info.get("newer") is True and info.get("can_update") is True,
+          {k: info.get(k) for k in ("version", "can_update", "why", "error")})
+    r = call("/api/update-install", {}, timeout=60)
+    check("update started", r.get("ok") is True, r)
+    try:
+        p.wait(timeout=180)
+        check("old UDM quit for the update", True)
+    except subprocess.TimeoutExpired:
+        check("old UDM quit for the update", False)
+        p.kill()
+    back = False
+    for _ in range(120):                      # the helper puts the new files in place and starts UDM again
+        try:
+            back = call("/api/ping", timeout=3).get("app") == "UDM"
+        except Exception:
+            pass
+        if back:
+            break
+        time.sleep(1)
+    check("UDM started again after the update", back)
+    time.sleep(6)                             # "What's new" is handled 1.5 s after the window shows
+    udm = os.path.join(os.path.expanduser("~"), ".udm")
+    log = open(os.path.join(udm, "update.log"), encoding="utf-8").read() if os.path.exists(os.path.join(udm, "update.log")) else ""
+    print(log, flush=True)
+    check("new files put in place", "new version in place" in log)
+    check("restarted version recognised the update", "updated " in log)
+    settings = json.load(open(os.path.join(udm, "settings.json"), encoding="utf-8"))
+    check("What's new shown (pending note cleared)", "update_pending" not in settings)
+    try:
+        call("/api/quit", {})
+    except Exception:
+        pass
+    time.sleep(5)
+    for k in ("UDM_UPDATE_API", "UDM_UPDATE_ASSET", "UDM_UPDATE_PRETEND"):
+        os.environ.pop(k, None)
+    srv.shutdown()
+
+
 def main():
     p = start_app()
     print("app:", call("/api/ping"))
@@ -85,7 +153,8 @@ def main():
                 return v
             except FileNotFoundError:
                 return None
-        f = os.path.expanduser("~/Library/LaunchAgents/com.pixelmonklab.udm.plist")
+        f = os.path.expanduser("~/Library/LaunchAgents/com.pixelmonklab.udm.plist" if sys.platform == "darwin"
+                               else "~/.config/autostart/udm.desktop")
         return open(f).read() if os.path.exists(f) else None
     r = call("/api/settings", {"start_at_login": True})
     entry = login_entry()
@@ -148,7 +217,10 @@ def main():
         check("app quits cleanly", False, e)
         p.kill()
 
-    # 4. screenshot of the window with these downloads, printed so it can be viewed from the log
+    # 4. self-update: offer this very build as a "newer" release, update to it, check UDM restarted fine
+    update_test()
+
+    # 5. screenshot of the window with these downloads, printed so it can be viewed from the log
     out = os.path.join(os.environ.get("RUNNER_TEMP", "."), "smoke.json")
     subprocess.run([EXE, "--selftest", "--selftest-wait=5000", f"--selftest-out={out}"], timeout=120)
     shot = out.rsplit(".", 1)[0] + ".png"

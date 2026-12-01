@@ -185,6 +185,7 @@ def get_settings() -> dict:
     s.setdefault("connections", 8)             # connections per file (IDM-style acceleration)
     s.setdefault("speed_limit_kbps", 0)        # 0 = no limit
     s.setdefault("resume_on_start", True)      # continue downloads that were running when UDM closed
+    s.setdefault("auto_update_check", True)    # look for a new UDM version (once a day)
     s.setdefault("close_to_tray", True)        # desktop app: closing the window keeps UDM downloading
     s.setdefault("start_at_login", False)      # desktop app: start UDM (in the tray) when you log in
     s.setdefault("notify", True)               # desktop app: notifications when downloads start / finish
@@ -202,7 +203,8 @@ def download_dir() -> Path:
 
 
 # The desktop app (desktop.py) plugs in here: show the window, native notifications, start at login.
-DESKTOP: dict = {"active": False, "tray": False, "show": None, "notify": None, "set_login": None, "quit": None}
+DESKTOP: dict = {"active": False, "tray": False, "show": None, "notify": None, "set_login": None, "quit": None,
+                 "install_update": None}
 
 
 def desktop_notify(title: str, body: str):
@@ -768,7 +770,7 @@ ALLOWED_ORIGIN_PREFIXES = ("chrome-extension://", "moz-extension://", "safari-we
                            "extension://")
 LOCAL_HOSTS = {f"127.0.0.1:{APP_PORT}", f"localhost:{APP_PORT}", f"127.0.0.1:{PHONE_PORT}", f"localhost:{PHONE_PORT}"}
 # things a phone must never do on your computer
-LOCAL_ONLY = ("/api/open-in-browser", "/api/settings", "/api/choose-folder", "/api/open-folder", "/api/open-file", "/api/clear-history",
+LOCAL_ONLY = ("/api/update-install", "/api/open-in-browser", "/api/settings", "/api/choose-folder", "/api/open-folder", "/api/open-file", "/api/clear-history",
               "/api/phone", "/api/extension", "/api/reveal-extension", "/api/remove", "/api/delete",
               "/api/pause-all", "/api/resume-all", "/api/open-url", "/api/refresh", "/api/quit",
               "/api/show-window", "/api/notify")
@@ -927,11 +929,56 @@ def extension_dir(browser: str) -> Path:
 
 
 # ---------------- API ----------------
+def bundled_addon_version() -> str:
+    """Version of the add-on files that come with this UDM (the add-on reloads itself when they're newer)."""
+    try:
+        return json.loads((BUNDLE / "extension-chrome" / "manifest.json").read_text(encoding="utf-8"))["version"]
+    except Exception:
+        return ""
+
+
 @app.get("/api/ping")
 def api_ping():
     return jsonify(app="UDM", version=APP_VERSION, version_label=VERSION_LABEL, folder=str(download_dir()),
                    engine=yt_dlp.version.__version__, engine_path=str(Path(yt_dlp.__file__).parent),
-                   youtube_js=bool(deno_path()), ffmpeg=bool(ffmpeg_path()), packaged=bool(FROZEN))
+                   youtube_js=bool(deno_path()), ffmpeg=bool(ffmpeg_path()), packaged=bool(FROZEN),
+                   addon_version=bundled_addon_version())
+
+
+_UPDATE: dict = {"t": 0, "info": None}
+
+
+def update_check(force: bool = False) -> dict:
+    """Is there a newer UDM on GitHub? (cached for 6 hours)"""
+    import udm_update
+    if force or not _UPDATE["info"] or time.time() - _UPDATE["t"] > 6 * 3600:
+        try:
+            # UDM_UPDATE_PRETEND: tests pretend to be an older version to exercise the updater
+            info = udm_update.check(os.environ.get("UDM_UPDATE_PRETEND") or APP_VERSION)
+        except Exception as e:
+            return {"error": f"Couldn't check for updates: {e}", "current": APP_VERSION}
+        ok, why = udm_update.can_self_update()
+        info.update(current=APP_VERSION, can_update=bool(ok and info.get("asset")),
+                    why=why or ("" if info.get("asset") else "This version has no download for this computer yet."))
+        _UPDATE.update(t=time.time(), info=info)
+    return _UPDATE["info"]
+
+
+@app.get("/api/update-check")
+def api_update_check():
+    return jsonify(update_check(force=request.args.get("force") == "1"))
+
+
+@app.post("/api/update-install")
+def api_update_install():
+    """Install the newest version now (desktop app only): same as Help > Check for updates > Update now."""
+    info = update_check(force=True)
+    if info.get("error") or not info.get("newer"):
+        return jsonify(error=info.get("error") or "UDM is up to date"), 400
+    if not info.get("can_update") or not DESKTOP["install_update"]:
+        return jsonify(error=info.get("why") or "Only the UDM desktop app can update itself"), 400
+    DESKTOP["install_update"](info)
+    return jsonify(ok=True, version=info["version"])
 
 
 @app.get("/api/settings")
@@ -956,7 +1003,7 @@ def api_set_settings():
         except Exception as e:
             return jsonify(error=f"Can't save to that folder: {e}"), 400
         s["download_dir"] = str(d)
-    for k in ("resume_on_start", "close_to_tray", "notify"):
+    for k in ("resume_on_start", "close_to_tray", "notify", "auto_update_check"):
         if k in data:
             s[k] = bool(data[k])
     for k, lo, hi in (("max_concurrent", 1, 10), ("connections", 1, 16), ("speed_limit_kbps", 0, 10_000_000)):
@@ -1199,6 +1246,11 @@ def resume_interrupted() -> int:
 def startup():
     """Things to do once the server is running (used by the console app and the desktop app)."""
     threading.Thread(target=store_links, daemon=True).start()     # look up add-on install links in the background
+    for b in ("chrome", "firefox"):     # after an update: put the new add-on files where the browser loads them from
+        try:
+            extension_dir(b)
+        except Exception:
+            pass
     if get_settings().get("phone_enabled"):
         err = start_phone_server()
         print(f"  Phone access: {'on - ' + phone_info()['url'] if not err else err}", flush=True)

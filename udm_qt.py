@@ -827,8 +827,10 @@ class OptionsDialog(QDialog):
         self.tray = QCheckBox("Keep downloading when I close the window (UDM stays in the tray / menu bar)")
         self.login = QCheckBox("Start UDM when I log in (in the tray)")
         self.notify = QCheckBox("Show notifications when downloads start and finish")
+        self.upd = QCheckBox("Check for new UDM versions automatically")
         for w, k, d in ((self.resume, "resume_on_start", True), (self.tray, "close_to_tray", True),
-                        (self.login, "start_at_login", False), (self.notify, "notify", True)):
+                        (self.login, "start_at_login", False), (self.notify, "notify", True),
+                        (self.upd, "auto_update_check", True)):
             w.setChecked(bool(s.get(k, d)))
             v.addWidget(w)
         v.addStretch()
@@ -859,7 +861,8 @@ class OptionsDialog(QDialog):
             API.post("/api/settings", {"download_dir": self.folder.text().strip(), "max_concurrent": self.maxc.value(),
                                        "connections": self.conn.currentData(), "speed_limit_kbps": self.limit.value(),
                                        "resume_on_start": self.resume.isChecked(), "close_to_tray": self.tray.isChecked(),
-                                       "start_at_login": self.login.isChecked(), "notify": self.notify.isChecked()})
+                                       "start_at_login": self.login.isChecked(), "notify": self.notify.isChecked(),
+                                       "auto_update_check": self.upd.isChecked()})
             self.accept()
         except Exception as e:
             self.err.setText(str(e))
@@ -1090,6 +1093,120 @@ class AboutDialog(QDialog):
         lay.addWidget(ok)
 
 
+def notes_view(markdown: str):
+    from PySide6.QtWidgets import QTextBrowser
+    tb = QTextBrowser()
+    tb.setOpenExternalLinks(True)
+    tb.setMarkdown(markdown or "_No notes for this version._")
+    tb.setMinimumHeight(260)
+    return tb
+
+
+class UpdateDialog(QDialog):
+    """A newer UDM is on GitHub: show what's new and update with one click."""
+
+    def __init__(self, parent, info: dict):
+        super().__init__(parent)
+        self.info = info
+        self.setWindowTitle("Update UDM")
+        self.setMinimumSize(620, 480)
+        lay = QVBoxLayout(self)
+        import udm_update
+        self.label = udm_update.pretty(info["version"])
+        head = QLabel(f"<h2>UDM {self.label} is available</h2>You have {core.VERSION_LABEL}. "
+                      "Your downloads pause during the update and continue afterwards.")
+        head.setWordWrap(True)
+        lay.addWidget(head)
+        lay.addWidget(notes_view(info.get("notes", "")))
+        self.status = QLabel(info.get("why") if not info.get("can_update") else "")
+        self.status.setWordWrap(True)
+        lay.addWidget(self.status)
+        row = QHBoxLayout()
+        skip = QPushButton("Skip this version")
+        skip.clicked.connect(self.skip)
+        later = QPushButton("Later")
+        later.clicked.connect(self.reject)
+        row.addWidget(skip)
+        row.addStretch()
+        row.addWidget(later)
+        if info.get("can_update"):
+            go = QPushButton("⬆ Update now")
+            go.clicked.connect(self.update_now)
+        else:
+            go = QPushButton("Open the download page")
+            go.clicked.connect(lambda: (QDesktopServices.openUrl(info.get("url") or ""), self.accept()))
+        go.setDefault(True)
+        row.addWidget(go)
+        lay.addLayout(row)
+
+    def skip(self):
+        s = core.get_settings()
+        s["skip_update"] = self.info["version"]
+        core.save_json(core.SETTINGS_FILE, s)
+        self.reject()
+
+    def update_now(self):
+        import udm_update
+        asset = self.info["asset"]
+        prog = QProgressDialog(f"Downloading UDM {self.label}…", "Cancel", 0, 100, self)
+        prog.setWindowTitle("Updating UDM")
+        prog.setMinimumDuration(0)
+        prog.setValue(0)
+        state = {"cancel": False}
+        prog.canceled.connect(lambda: state.update(cancel=True))
+
+        def progress(got, total):
+            on_ui(lambda: prog.setValue(int(got * 100 / total)) if total else None)
+            on_ui(lambda: prog.setLabelText(f"Downloading UDM {self.label}… "
+                                            f"{human_size(got)} of {human_size(total)}"))
+
+        def work():
+            z = udm_update.download(asset, progress, lambda: state["cancel"])
+            on_ui(lambda: prog.setLabelText("Checking the update…"))
+            return udm_update.unpack(z)
+
+        def done(new_app):
+            prog.close()
+            s = core.get_settings()       # shown as "What's new" after the restart
+            s["update_pending"] = {"version": self.info["version"], "notes": self.info.get("notes", ""),
+                                   "from": core.APP_VERSION, "t": time.time()}
+            core.save_json(core.SETTINGS_FILE, s)
+            try:
+                udm_update.start_swap(new_app, os.getpid())
+            except Exception as e:
+                failed(e)
+                return
+            self.accept()
+            self.parent().quit_app()       # pauses downloads; the helper then puts the new version in place
+
+        def failed(e):
+            prog.close()
+            if isinstance(e, InterruptedError):
+                self.status.setText("Update cancelled.")
+                return
+            udm_update.log("update failed:", repr(e))
+            self.status.setText(f"<span style='color:{ERR.name()}'>The update didn't work: {e}</span>")
+
+        in_background(work, done, failed)
+
+
+class WhatsNewDialog(QDialog):
+    def __init__(self, parent, version: str, notes: str, title: str = ""):
+        super().__init__(parent)
+        self.setWindowTitle("What's new in UDM")
+        self.setMinimumSize(600, 440)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel(title or f"<h2>🎉 UDM is updated to {version}</h2>"))
+        lay.addWidget(notes_view(notes))
+        ok = QPushButton("Got it")
+        ok.setDefault(True)
+        ok.clicked.connect(self.accept)
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(ok)
+        lay.addLayout(row)
+
+
 # ---------------- main window ----------------
 class MainWindow(QMainWindow):
     def __init__(self, tray_ok: bool):
@@ -1138,9 +1255,12 @@ class MainWindow(QMainWindow):
         self.a_options = act("Options", "⚙️", lambda: OptionsDialog(self).exec(), "Ctrl+,")
         self.a_phone = act("Phone", "📱", lambda: PhoneDialog(self).exec())
         self.a_addon = act("Browser add-on", "🧩", lambda: AddonDialog(self).exec())
+        self.a_update = act("Update", "⬆️", lambda: self.check_updates(manual=True), tip="A new UDM version is ready")
         for a in (self.a_add, self.a_video, None, self.a_resume, self.a_stop, self.a_stopall, None, self.a_delete,
-                  self.a_deldone, None, self.a_startq, self.a_folder, self.a_options, None, self.a_phone, self.a_addon):
+                  self.a_deldone, None, self.a_startq, self.a_folder, self.a_options, None, self.a_phone, self.a_addon,
+                  self.a_update):
             tb.addSeparator() if a is None else tb.addAction(a)
+        self.a_update.setVisible(False)        # shown when a new version is found
 
         # menus
         mb = self.menuBar()
@@ -1168,6 +1288,13 @@ class MainWindow(QMainWindow):
         about.setMenuRole(QAction.MenuRole.AboutRole)
         about.triggered.connect(lambda: AboutDialog(self).exec())
         m.addAction(about)
+        upd = QAction("Check for updates…", self)
+        upd.setMenuRole(QAction.MenuRole.ApplicationSpecificRole)
+        upd.triggered.connect(lambda: self.check_updates(manual=True))
+        m.addAction(upd)
+        news = QAction("What's new in this version", self)
+        news.triggered.connect(self.show_current_notes)
+        m.addAction(news)
         guide = QAction("How to use UDM", self)
         guide.triggered.connect(lambda: QDesktopServices.openUrl(
             "https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-#readme"))
@@ -1504,6 +1631,72 @@ class MainWindow(QMainWindow):
         if links:
             self.add_url("\n".join(links))
 
+    # ----- updates -----
+    def check_updates(self, manual=False):
+        """Look for a newer UDM on GitHub. Automatic checks stay quiet unless there is one."""
+        def found(info):
+            if info.get("error"):
+                if manual:
+                    message(self, "Check for updates", info["error"], "warn")
+                return
+            if not info.get("newer"):
+                self.a_update.setVisible(False)
+                if manual:
+                    message(self, "Check for updates", f"You have the newest UDM ({core.VERSION_LABEL}).")
+                return
+            self.a_update.setVisible(True)
+            import udm_update
+            label = udm_update.pretty(info["version"])
+            self.a_update.setText(f"Update to {label}")
+            if not manual and core.get_settings().get("skip_update") == info["version"]:
+                return
+            if self.isVisible() and QApplication.activeModalWidget() is None:
+                UpdateDialog(self, info).exec()
+            elif not manual:
+                notify(f"UDM {label} is available", "Open UDM and click Update to install it.")
+        in_background(lambda: core.update_check(force=manual), found)
+
+    def auto_check_updates(self):
+        s = core.get_settings()
+        if not s.get("auto_update_check", True) or time.time() - float(s.get("last_update_check") or 0) < 20 * 3600:
+            return
+        s["last_update_check"] = time.time()
+        core.save_json(core.SETTINGS_FILE, s)
+        self.check_updates(manual=False)
+
+    def after_update(self):
+        """Just updated: say what's new (or that the update didn't finish)."""
+        import udm_update
+        s = core.get_settings()
+        pending = s.pop("update_pending", None)
+        if not pending:
+            return
+        s.pop("skip_update", None)
+        core.save_json(core.SETTINGS_FILE, s)
+        udm_update.cleanup_after_update()
+        if udm_update.version_tuple(core.APP_VERSION) >= udm_update.version_tuple(pending["version"]):
+            udm_update.log("updated", pending.get("from"), "->", core.APP_VERSION)
+            self.bring_to_front()
+            WhatsNewDialog(self, core.VERSION_LABEL, pending.get("notes", "")).exec()
+        else:
+            udm_update.log("update to", pending["version"], "did not finish; still", core.APP_VERSION)
+            message(self, "UDM update", f"The update to {udm_update.pretty(pending['version'])} didn't finish, so you still have "
+                    f"{core.VERSION_LABEL}. Try Help > Check for updates again, or download it from GitHub.", "warn")
+
+    def show_current_notes(self):
+        notes = ""
+        try:
+            text = (core.BUNDLE / "RELEASE_NOTES.md").read_text(encoding="utf-8")
+            import udm_update
+            notes = udm_update.whats_new(text)
+        except Exception:
+            pass
+        if not notes:
+            info = core._UPDATE.get("info") or {}
+            notes = info.get("notes", "") if info.get("version") == core.APP_VERSION else ""
+        WhatsNewDialog(self, core.VERSION_LABEL, notes or "See the release page on GitHub.",
+                       f"<h2>What's new in UDM {core.VERSION_LABEL}</h2>").exec()
+
     # ----- window / quit -----
     def bring_to_front(self, payload=None):
         payload = payload or {}
@@ -1701,7 +1894,8 @@ def main(qapp: QApplication | None = None, splash=None):
     TRAY = win.tray = make_tray(win)
     core.DESKTOP.update(active=True, tray=TRAY is not None, notify=notify, set_login=set_start_at_login,
                         show=lambda payload=None: on_ui(lambda: win.bring_to_front(payload)),
-                        quit=lambda: on_ui(win.quit_app))
+                        quit=lambda: on_ui(win.quit_app),
+                        install_update=lambda info: on_ui(lambda: UpdateDialog(win, info).update_now()))
     try:
         start_server()        # for the browser add-on and the phone (after the hooks above are ready)
     except (OSError, SystemExit) as e:          # werkzeug exits when the port is taken
@@ -1732,6 +1926,11 @@ def main(qapp: QApplication | None = None, splash=None):
 
     if not ("--minimized" in args and TRAY is not None):
         win.show()
+    if not selftest:
+        QTimer.singleShot(1500, win.after_update)          # "What's new" right after an update
+        QTimer.singleShot(8000, win.auto_check_updates)    # look for a newer version (once a day)
+        if TRAY is not None:
+            TRAY.messageClicked.connect(lambda: win.a_update.isVisible() and win.check_updates(manual=True))
     if splash is not None:
         splash.finish(win)
 

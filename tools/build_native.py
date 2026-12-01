@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "native"
 SRC = OUT / "src"            # copies of our modules (+ generated udm_embedded.py)
 COMPILED = OUT / "compiled"  # the machine-code modules (.pyd / .so)
-MODULES = ["downloader", "app", "udm_qt", "udm_main", "udm_embedded"]
+MODULES = ["downloader", "udm_update", "app", "udm_qt", "udm_main", "udm_embedded"]
 PAGES = ["ui.html", "manager.html", "mobile.html"]
 
 

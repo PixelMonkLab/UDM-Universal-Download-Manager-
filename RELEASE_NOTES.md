@@ -1,6 +1,7 @@
 ## UDM – Universal **Download** Manager · v1.1.1 Beta
 
 ### 🆕 What's new in 1.1.1
+- **Automatic updates:** UDM checks GitHub for new versions (once a day, or Help → Check for updates). Click **Update now**: UDM downloads the update, checks it, pauses your downloads, updates itself and restarts – then shows **what's new**. Your downloads continue where they stopped. The browser add-on (manual install in Chrome/Edge/Brave/Opera) reloads itself with the new version too.
 - **Every browser download goes to UDM**, any file type (images, web pages, text and more), not only some. Only files the web page creates itself (blob links) stay in the browser.
 - **Download catching is more reliable**, even when the add-on was asleep in the background: a second safety net takes over a download a moment later if the first catch was missed.
 - **"UDM isn't running" notice:** if the UDM app is closed, the add-on tells you instead of silently leaving the download to the browser. The UDM app now starts with your computer by default (you can turn this off in Options → App).

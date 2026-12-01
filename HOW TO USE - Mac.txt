@@ -145,6 +145,23 @@
 
 
 --------------------------------------------------------------
+ UPDATES
+--------------------------------------------------------------
+  UDM looks for a new version once a day. When there is one, it
+  shows what's new: click "Update now". UDM downloads it, pauses
+  your downloads, updates itself and opens again - then shows
+  "What's new". Your downloads continue where they stopped.
+  - Check yourself: Help > Check for updates.
+  - What changed in your version: Help > What's new in this
+    version.
+  - Don't want automatic checks? Options > App.
+  - The browser add-on updates by itself as well (Chrome, Edge,
+    Brave, Opera reload it; Firefox and the stores update it).
+  - From version 1.1.0, download 1.1.1 by hand once - after that
+    UDM updates itself.
+
+
+--------------------------------------------------------------
  PROBLEMS?
 --------------------------------------------------------------
   "Apple could not verify" / "damaged" -> see INSTALL step 2.
