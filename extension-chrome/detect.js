@@ -1,5 +1,5 @@
 /* Lets the UDM app page know this add-on is installed. */
 (() => {
   const api = globalThis.browser ?? globalThis.chrome;
-  document.documentElement.dataset.videograbExt = "1.1.1 Beta";
+  document.documentElement.dataset.videograbExt = "1.1.3 Beta";
 })();

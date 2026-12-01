@@ -1,6 +1,11 @@
-## UDM – Universal **Download** Manager · v1.1.2 Beta
+## UDM – Universal **Download** Manager · v1.1.3 Beta
 
-### 🆕 What's new in 1.1.2
+### 🆕 What's new in 1.1.3
+- **"Download this video" on every website, like IDM:** when a video plays (or you point at it), a **Download this video** button appears on the video. Click it to see the **qualities** you can download – e.g. 1080p · 5.6 Mbps, 720p · 2.8 Mbps – plus **Audio only (MP3)** and **Trim / more options**. Works with streamed videos, normal video files and videos inside embedded players. The file is saved under the video's name.
+- Turn it on or off in the add-on: Settings → *Show "Download this video" on videos on every website*. (YouTube, Instagram and Pinterest keep their own Download button.)
+- Updated the add-on's help texts for the UDM desktop app.
+
+### What's new in 1.1.2
 - **Fixed on Mac: "Couldn't check for updates (CERTIFICATE_VERIFY_FAILED)".** Updates now work on every Mac. **Mac users on 1.1.1: download this version once by hand** – after that UDM updates itself.
 - Fixed on Mac: video thumbnails didn't show in the Video downloader.
 - UDM now trusts both the computer's own security certificates and its built-in ones, so it also works on networks and with antivirus programs that check secure connections.

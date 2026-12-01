@@ -3,7 +3,7 @@
 <title>UDM</title><link rel="stylesheet" href="popup.css"></head>
 <body>
   <header>
-    <img src="icons/48.png" alt=""><b>U<span>DM</span></b><span class="ver" id="ver">v1.1.1 Beta</span>
+    <img src="icons/48.png" alt=""><b>U<span>DM</span></b><span class="ver" id="ver">v1.1.3 Beta</span>
     <span id="status" class="status">checking…</span>
     <span class="hbtns">
       <button id="dockBtn" class="icon" title="Dock in the side panel">⧉</button>
@@ -20,8 +20,8 @@
   <section id="offline" class="card hidden">
     <b>The UDM app isn't running</b>
     <p>The add-on needs the app to do the downloading. Start it, then click Retry:</p>
-    <ul><li><b>Windows:</b> double-click <i>UDM.exe</i> (or <i>start-windows.bat</i>)</li>
-        <li><b>Mac:</b> double-click <i>Start UDM.command</i></li></ul>
+    <ul><li><b>Windows:</b> open <i>UDM</i> (UDM.exe in your UDM folder)</li>
+        <li><b>Mac:</b> open <i>UDM</i> from Applications</li></ul>
     <button id="retry">Retry</button>
   </section>
 
@@ -101,6 +101,7 @@
     <div class="card">
       <b>On websites</b>
       <label class="chk"><input type="checkbox" id="btn"> Show the ⬇ Download button on YouTube, Instagram &amp; Pinterest</label>
+      <label class="chk"><input type="checkbox" id="vpanel"> Show “Download this video” on videos on every website (like IDM)</label>
     </div>
     <div class="card">
       <b>Keyboard shortcuts</b>
@@ -112,7 +113,7 @@
       <p class="muted" id="appInfo">–</p>
       <div class="row"><button id="folder" class="ghost">📂 Downloads folder</button><button id="app" class="ghost">Open app</button></div>
       <div class="row"><button id="phone" class="ghost">📱 Use on phone</button></div>
-      <p class="muted" style="margin-top:8px">UDM <span id="ver2">1.1.1 Beta</span> · Only download content you own or have permission to save.</p>
+      <p class="muted" style="margin-top:8px">UDM <span id="ver2">1.1.3 Beta</span> · Only download content you own or have permission to save.</p>
     </div>
   </section>
 

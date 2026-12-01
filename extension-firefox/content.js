@@ -90,7 +90,7 @@
     if (job && job.status === "error") {
       menu.append(el("h4", "", job.offline ? "UDM app isn't running" : "Download failed"));
       menu.append(el("div", "msg " + (job.offline ? "" : "err"),
-        job.offline ? "Start UDM on your computer first:\n• Mac: double-click “Start UDM.command”\n• Windows: double-click “start-windows.bat”" : job.error));
+        job.offline ? "Open the UDM app on your computer first (Windows: UDM.exe · Mac: UDM in Applications), then try again." : job.error));
       menu.append(el("div", "sep"));
     } else if (job && job.status === "done") {
       menu.append(el("h4", "", "Saved"));

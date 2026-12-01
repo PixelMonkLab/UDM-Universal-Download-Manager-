@@ -1,6 +1,6 @@
 <p align="center"><img src="store/marquee-1400x560.png" alt="UDM – Universal Download Manager" width="620"></p>
 
-<h3 align="center">Universal <b>Download</b> Manager · v1.1.2 Beta</h3>
+<h3 align="center">Universal <b>Download</b> Manager · v1.1.3 Beta</h3>
 <p align="center">Download videos from YouTube, Instagram, Pinterest and any site, plus an IDM-style download manager for every file.</p>
 
 ## ⬇ Download UDM
@@ -56,6 +56,7 @@ No Python needed. Closing the window keeps downloads going in the tray / menu ba
 - **Desktop app:** native windows on Windows and Mac, keeps downloading in the tray / menu bar, quitting pauses downloads and they continue on the next start, optional start at login.
 - **Download Manager (like IDM):** any file, multi-connection with work stealing, pause and resume (even after a restart), queue, speed limit, categories, right-click menu, live parts map, drag and drop.
 - **Automatic updates:** UDM updates itself from the newest GitHub release (checked, with SHA-256 fingerprint) and shows what's new after restarting.
+- **"Download this video" on every website (like IDM):** a button on any playing video with the available qualities and bitrates.
 - **Refresh download address (like IDM):** when a link expires, UDM asks for a fresh one and continues where it stopped.
 - **Browser add-on:** guided install from the app, a welcome page that opens by itself, docks in the side panel, start/finish notifications, takes over browser downloads (with your login), right-click menus, keyboard shortcuts.
 - **Phone:** scan a QR code; the phone uses your computer to download, then saves the file (same Wi-Fi). Protected by a secret key.
