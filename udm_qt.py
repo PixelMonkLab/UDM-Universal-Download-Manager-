@@ -146,7 +146,9 @@ def when(ts) -> str:
     if not ts:
         return ""
     t = time.localtime(ts)
-    return time.strftime("%H:%M", t) if time.strftime("%Y%m%d", t) == time.strftime("%Y%m%d") else time.strftime("%d %b %Y", t)
+    if time.strftime("%Y%m%d", t) == time.strftime("%Y%m%d"):
+        return time.strftime("%H:%M", t)                       # today
+    return time.strftime("%d %b" if t.tm_year == time.localtime().tm_year else "%d %b %y", t)
 
 
 def fmt_secs(s: float) -> str:
@@ -661,7 +663,9 @@ class VideoDialog(QDialog):
         self.t_start.clear()
         self.t_end.clear()
         if info.get("thumbnail"):
-            in_background(lambda: urllib.request.urlopen(info["thumbnail"], timeout=10).read(), self.got_thumb)
+            import udm_update
+            in_background(lambda: urllib.request.urlopen(info["thumbnail"], timeout=10,
+                                                         context=udm_update.ssl_context()).read(), self.got_thumb)
 
     def got_thumb(self, data):
         pm = QPixmap()
@@ -1255,12 +1259,12 @@ class MainWindow(QMainWindow):
         self.a_options = act("Options", "⚙️", lambda: OptionsDialog(self).exec(), "Ctrl+,")
         self.a_phone = act("Phone", "📱", lambda: PhoneDialog(self).exec())
         self.a_addon = act("Browser add-on", "🧩", lambda: AddonDialog(self).exec())
-        self.a_update = act("Update", "⬆️", lambda: self.check_updates(manual=True), tip="A new UDM version is ready")
+        self.a_update = act("Updates", "⬆️", lambda: self.check_updates(manual=True), tip="Check for a new UDM version")
         for a in (self.a_add, self.a_video, None, self.a_resume, self.a_stop, self.a_stopall, None, self.a_delete,
                   self.a_deldone, None, self.a_startq, self.a_folder, self.a_options, None, self.a_phone, self.a_addon,
                   self.a_update):
             tb.addSeparator() if a is None else tb.addAction(a)
-        self.a_update.setVisible(False)        # shown when a new version is found
+        # always there; says "Update to X" when a new version is found
 
         # menus
         mb = self.menuBar()
@@ -1640,14 +1644,15 @@ class MainWindow(QMainWindow):
                     message(self, "Check for updates", info["error"], "warn")
                 return
             if not info.get("newer"):
-                self.a_update.setVisible(False)
+                self.a_update.setText("Updates")
+                self.a_update.setToolTip(f"You have the newest UDM ({core.VERSION_LABEL}) - click to check again")
                 if manual:
                     message(self, "Check for updates", f"You have the newest UDM ({core.VERSION_LABEL}).")
                 return
-            self.a_update.setVisible(True)
             import udm_update
             label = udm_update.pretty(info["version"])
-            self.a_update.setText(f"Update to {label}")
+            self.a_update.setText("Update " + label.split(" ")[0])        # short: fits the toolbar
+            self.a_update.setToolTip(f"UDM {label} is ready - click to update")
             if not manual and core.get_settings().get("skip_update") == info["version"]:
                 return
             if self.isVisible() and QApplication.activeModalWidget() is None:
@@ -1930,7 +1935,7 @@ def main(qapp: QApplication | None = None, splash=None):
         QTimer.singleShot(1500, win.after_update)          # "What's new" right after an update
         QTimer.singleShot(8000, win.auto_check_updates)    # look for a newer version (once a day)
         if TRAY is not None:
-            TRAY.messageClicked.connect(lambda: win.a_update.isVisible() and win.check_updates(manual=True))
+            TRAY.messageClicked.connect(lambda: win.a_update.text() != "Updates" and win.check_updates(manual=True))
     if splash is not None:
         splash.finish(win)
 

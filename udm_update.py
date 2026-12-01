@@ -93,11 +93,33 @@ def can_self_update() -> tuple[bool, str]:
     return True, ""
 
 
+def ssl_context():
+    """Trust the computer's own certificates AND the ones that come with UDM (certifi).
+    The packaged Mac app can't see the system's list, and some networks/antivirus use their own - so use both."""
+    import ssl
+    ctx = ssl.create_default_context()                 # the computer's certificates (where Python can read them)
+    for extra in (os.environ.get("SSL_CERT_FILE"), _certifi()):
+        if extra and os.path.exists(extra):
+            try:
+                ctx.load_verify_locations(cafile=extra)
+            except Exception:
+                pass
+    return ctx
+
+
+def _certifi() -> str:
+    try:
+        import certifi
+        return certifi.where()
+    except Exception:
+        return ""
+
+
 def _get(url: str, timeout=20):
     if not (url.startswith("https://") or url.startswith("http://127.0.0.1")):
         raise ValueError("refusing a non-https update link")
     req = urllib.request.Request(url, headers={"User-Agent": "UDM-updater", "Accept": "application/vnd.github+json"})
-    return urllib.request.urlopen(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout, context=ssl_context())
 
 
 def whats_new(notes: str) -> str:

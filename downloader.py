@@ -78,8 +78,15 @@ class Limiter:
 LIMITER = Limiter()
 
 
+_CTX = None
+
+
 def _ctx():
-    return ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE") or None)
+    global _CTX
+    if _CTX is None:
+        import udm_update                   # the computer's certificates + UDM's own (certifi)
+        _CTX = udm_update.ssl_context()
+    return _CTX
 
 
 def _open(url: str, headers: dict, rng=None, timeout=25):

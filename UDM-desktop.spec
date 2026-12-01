@@ -51,8 +51,8 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="UDM",
 coll = COLLECT(exe, a.binaries, a.datas, name="UDM", upx=False)
 if IS_MAC:
     app = BUNDLE(coll, name="UDM.app", icon="assets/udm-icon.png", bundle_identifier="com.pixelmonklab.udm",
-                 version="1.1.1",
+                 version="1.1.2",
                  info_plist={"CFBundleName": "UDM", "CFBundleDisplayName": "UDM",
-                             "CFBundleShortVersionString": "1.1.1", "NSHighResolutionCapable": True,
+                             "CFBundleShortVersionString": "1.1.2", "NSHighResolutionCapable": True,
                              "LSMinimumSystemVersion": "11.0",
                              "NSHumanReadableCopyright": "UDM – Universal Download Manager"})
