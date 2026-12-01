@@ -119,9 +119,15 @@ def update_test():
             break
         time.sleep(1)
     check("UDM started again after the update", back)
-    time.sleep(6)                             # "What's new" is handled 1.5 s after the window shows
     udm = os.path.join(os.path.expanduser("~"), ".udm")
-    log = open(os.path.join(udm, "update.log"), encoding="utf-8").read() if os.path.exists(os.path.join(udm, "update.log")) else ""
+    log = ""
+    for _ in range(60):    # "What's new" runs 1.5 s after the window shows (a new app can be slow to open the first time)
+        log = open(os.path.join(udm, "update.log"), encoding="utf-8").read() \
+            if os.path.exists(os.path.join(udm, "update.log")) else ""
+        if "updated " in log:
+            break
+        time.sleep(1)
+    time.sleep(1)
     print(log, flush=True)
     check("new files put in place", "new version in place" in log)
     check("restarted version recognised the update", "updated " in log)
