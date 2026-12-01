@@ -72,7 +72,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14          # Apple Silicon (macos-15 arm64 is often out of capacity)
+          - runner: macos-26          # Apple Silicon (macos-15 arm64 is often out of capacity)
             label: AppleSilicon
           - runner: macos-15-intel
             label: Intel
