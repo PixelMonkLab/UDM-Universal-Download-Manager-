@@ -314,6 +314,7 @@ async function refreshJobs() {
 async function paintSettings() {
   $("dock").checked = !!settings.dock;
   $("btn").checked = settings.show_button;
+  $("vpanel").checked = settings.video_panel !== false;
   $("nStart").checked = settings.notify_start; $("nDone").checked = settings.notify_done;
   $("catchDl").checked = settings.catch_downloads; $("catchTypes").value = settings.catch_types;
   $("catchMode").value = settings.catch_mode || "all"; paintCatch();
@@ -334,6 +335,7 @@ async function paintSettings() {
 }
 $("dock").onchange = async () => { await save({ dock: $("dock").checked }); VG.send({ type: "applyDock" }).catch(() => {}); };
 $("btn").onchange = () => save({ show_button: $("btn").checked });
+$("vpanel").onchange = () => save({ video_panel: $("vpanel").checked });
 $("nStart").onchange = () => save({ notify_start: $("nStart").checked });
 $("nDone").onchange = () => save({ notify_done: $("nDone").checked });
 $("catchDl").onchange = async () => { await save({ catch_downloads: $("catchDl").checked }); paintCatch(); };

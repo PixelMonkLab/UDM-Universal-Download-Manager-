@@ -1,5 +1,5 @@
 ==============================================================
-  UDM - Universal DOWNLOAD Manager   v1.1.2 Beta
+  UDM - Universal DOWNLOAD Manager   v1.1.3 Beta
   HOW TO USE (WINDOWS)
 ==============================================================
 
@@ -86,6 +86,10 @@
 
   What it does:
   - Blue "Download" button on YouTube, Instagram and Pinterest.
+  - "Download this video" on videos on every other website (like
+    IDM): play the video or point at it, click the button, pick a
+    quality (e.g. 1080p · 5.6 Mbps) or Audio only. Turn it off in
+    the add-on's Settings if you don't want it.
   - Streamed ("blob") videos on other sites: play the video, then
     click the UDM icon and press Download - all the pieces are
     joined into ONE complete MP4.

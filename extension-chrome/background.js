@@ -234,6 +234,65 @@ async function mediaInfo(url, page) {
   return info;
 }
 
+// IDM-style "Download this video" panel: the qualities you can download for a video on the page
+function withTimeout(p, ms) { return Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("timeout")), ms))]); }
+async function videoOptions(tabId, msg) {
+  const page = msg.page || "";
+  if (!(await appIsOnline())) return { offline: true };
+  const list = (await loadMedia(tabId)).filter(m => /HLS|DASH|Video|stream|file/i.test(m.kind || "") || /\.(m3u8|mpd|mp4|webm|mov|m4v)(\?|$)/i.test(m.url));
+  const cands = [];
+  const src = msg.src || "";
+  if (/^https?:/i.test(src) && !list.some(m => m.url === src)) cands.push({ url: src, page, kind: "Video file" });
+  // streams first (a playlist with every quality is the best source), then files; newest first
+  const rank = m => /master|playlist|manifest|\.mpd/i.test(m.url) ? 0 : /HLS|DASH/i.test(m.kind || "") ? 1 : 2;
+  cands.push(...list.slice().sort((a, b) => rank(a) - rank(b)));
+  const options = [];
+  const seen = new Set();
+  const infos = await Promise.all(cands.slice(0, 4).map(m =>
+    withTimeout(mediaInfo(m.url, m.page || page), 30000).then(i => [m, i], () => [m, null])));
+  const parts = new Set();
+  for (const [, i] of infos) for (const u of ((i && i.parts) || [])) parts.add(u.split("?")[0]);
+  for (const [m, i] of infos) {
+    if (!i || i.error || parts.has(m.url.split("?")[0])) continue;      // a single quality of a stream already listed
+    const vs = i.variants || [];
+    if (!vs.length) {
+      if (!seen.has("best")) { seen.add("best"); options.push({ label: "Best quality", sub: i.kind || m.kind || "", url: m.url, quality: "best", via: "media", live: i.live, duration: i.duration }); }
+      continue;
+    }
+    for (const v of vs) {
+      if (seen.has(v.height)) continue;
+      seen.add(v.height);
+      options.push({ label: v.height + "p" + (v.fps > 31 ? Math.round(v.fps) : ""), sub: v.bandwidth ? (v.bandwidth >= 1e6 ? (v.bandwidth / 1e6).toFixed(1) + " Mbps" : Math.round(v.bandwidth / 1e3) + " kbps") : "",
+                     url: m.url, quality: String(v.height), via: "media", height: v.height, live: i.live, duration: i.duration });
+    }
+  }
+  let via = "media";
+  if (!options.length && /^https?:/i.test(page) && !VG.isBlocked(page)) {
+    // nothing found in the page's traffic: ask UDM's video engine about the page itself (it knows many sites)
+    try {
+      const info = await withTimeout(VG.call("/api/info", { url: VG.cleanUrl(page), cookies: (await VG.getSettings()).cookies }, 45000), 45000);
+      via = "page";
+      const hs = info.heights || [];
+      if (hs.length) for (const h of hs) options.push({ label: h + "p", sub: "", url: page, quality: String(h), via: "page", height: h, duration: info.duration });
+      else options.push({ label: "Best quality", sub: info.platform || "", url: page, quality: "best", via: "page", duration: info.duration });
+      if (info.title) msg.name = msg.name || info.title;
+    } catch (e) { return { options: [], error: e.message || String(e) }; }
+  }
+  options.sort((a, b) => (b.height || 0) - (a.height || 0));
+  return { options, name: msg.name || "", via };
+}
+
+async function videoDownload(tabId, msg) {
+  const o = msg.option || {};
+  const name = msg.name || "";
+  const opts = { title: name, filename: name, quality: o.quality || "best", mode: msg.audio ? "audio" : "video" };
+  if (msg.audio) opts.audio_format = "mp3";
+  if (o.via === "page") return startDownload(o.url, Object.assign(opts, { referer: "" }), "page");
+  const list = await loadMedia(tabId);
+  const item = Object.assign({ url: o.url, page: msg.page || "", title: name }, list.find(x => x.url === o.url) || {});
+  return downloadMedia(item, opts, "page");
+}
+
 // The video's name (and what's playing) as shown on the page
 async function pageVideo(tabId) {
   if (!api.scripting) return {};
@@ -466,6 +525,8 @@ async function handle(msg, sender) {
       return { media: list, best: list.length ? bestMedia(list).url : null };
     }
     case "mediaInfo":  return mediaInfo(msg.url, msg.page || "");
+    case "videoOptions":  return videoOptions(sender.tab ? sender.tab.id : msg.tabId, msg);
+    case "videoDownload": return videoDownload(sender.tab ? sender.tab.id : msg.tabId, msg);
     case "pageVideo":  return pageVideo(msg.tabId);
     case "downloadMedia": {
       const list = await loadMedia(msg.tabId);

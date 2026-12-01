@@ -139,8 +139,8 @@ import downloader as dl
 yt_dlp, download_range_func, DownloadCancelled = import_engine()
 
 APP_PORT = 5757  # fixed port the browser extension talks to (5000 clashes with macOS AirPlay)
-APP_VERSION = "1.1.2-beta"
-VERSION_LABEL = "1.1.2 Beta"
+APP_VERSION = "1.1.3-beta"
+VERSION_LABEL = "1.1.3 Beta"
 PHONE_PORT = 5758  # used only when "Phone access" is switched on
 HERE = BUNDLE
 DATA_DIR = Path.home() / ".udm"
