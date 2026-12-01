@@ -116,7 +116,9 @@ def main():
             print(f"SKIPPED {name}: {e}", flush=True)
 
     # 1. texts (needed before a listed version can be submitted) - only if not saved yet
-    if addon.get("name") != NAME or not addon.get("categories"):
+    name = addon.get("name")
+    name = name.get("en-US") if isinstance(name, dict) else name
+    if name != NAME or not addon.get("categories"):
         step("Store page texts", lambda: amo.call("PATCH", f"/addons/addon/{guid}/", json={
             "name": tr(NAME), "summary": tr(SUMMARY), "description": tr(DESCRIPTION), "categories": CATEGORIES,
             "slug": SLUG, "default_locale": "en-US", "homepage": tr(REPO_URL),
