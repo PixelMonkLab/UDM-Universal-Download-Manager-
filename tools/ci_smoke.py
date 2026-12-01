@@ -162,6 +162,11 @@ def main():
     call("/api/settings", {"start_at_login": False})
     check("start at login: off", login_entry() is None)
 
+    # 0b. the real update check against GitHub over HTTPS (certificates must work in the packaged app)
+    u = call("/api/update-check?force=1", timeout=60)
+    check("update check reaches GitHub (HTTPS)", not u.get("error") and bool(u.get("version")),
+          {k: u.get(k) for k in ("version", "newer", "error")})
+
     # 1. a real file, 4 connections, pause + resume
     r = call("/api/fetch", {"url": SMALL, "connections": 4, "source": "app"})
     print("fetch:", r, flush=True)

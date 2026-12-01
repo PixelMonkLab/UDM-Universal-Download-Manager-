@@ -139,8 +139,8 @@ import downloader as dl
 yt_dlp, download_range_func, DownloadCancelled = import_engine()
 
 APP_PORT = 5757  # fixed port the browser extension talks to (5000 clashes with macOS AirPlay)
-APP_VERSION = "1.1.1-beta"
-VERSION_LABEL = "1.1.1 Beta"
+APP_VERSION = "1.1.2-beta"
+VERSION_LABEL = "1.1.2 Beta"
 PHONE_PORT = 5758  # used only when "Phone access" is switched on
 HERE = BUNDLE
 DATA_DIR = Path.home() / ".udm"
@@ -428,6 +428,21 @@ def new_job(data: dict) -> dict:
     return job
 
 
+def drop_repeated_id(f: Path) -> Path:
+    """'video [video].mp4' -> 'video.mp4': for plain links the 'id' is just the name again."""
+    m = re.match(r"^(.+?) \[(.+?)\](.*)$", f.stem)
+    if not m or m[1].strip().lower() != m[2].strip().lower():
+        return f
+    new = f.with_name(m[1] + m[3] + f.suffix)
+    if new.exists():
+        return f
+    try:
+        f.rename(new)
+        return new
+    except OSError:
+        return f
+
+
 def build_opts(job: dict, data: dict, finals: list, extras: bool = True) -> dict:
     mode = data.get("mode", "video")
     quality = str(data.get("quality", "best")).rstrip("p") or "best"
@@ -623,6 +638,7 @@ def run_job(job: dict, data: dict):
                 job["status"] = "converting"
                 files = [make_mac_compatible(f, ffmpeg_path()) if f.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov") else f
                          for f in files]
+            files = [drop_repeated_id(f) for f in files]
             job.update(status="done", percent=100, files=[str(f) for f in files],
                        file=str(files[0]) if files else None, done_ts=time.time(),
                        size=sum(f.stat().st_size for f in files if f.exists()) or job.get("size"))
@@ -956,7 +972,11 @@ def update_check(force: bool = False) -> dict:
             # UDM_UPDATE_PRETEND: tests pretend to be an older version to exercise the updater
             info = udm_update.check(os.environ.get("UDM_UPDATE_PRETEND") or APP_VERSION)
         except Exception as e:
-            return {"error": f"Couldn't check for updates: {e}", "current": APP_VERSION}
+            why = str(getattr(e, "reason", "") or e)
+            plain = ("UDM couldn't reach GitHub to check for updates. Check your internet connection and try again."
+                     if not re.search(r"\b(403|rate limit)", why, re.I) else
+                     "GitHub is busy right now (too many checks). Try again in an hour.")
+            return {"error": f"{plain}\n\nDetails: {why}", "current": APP_VERSION}
         ok, why = udm_update.can_self_update()
         info.update(current=APP_VERSION, can_update=bool(ok and info.get("asset")),
                     why=why or ("" if info.get("asset") else "This version has no download for this computer yet."))

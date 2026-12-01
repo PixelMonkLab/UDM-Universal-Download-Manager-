@@ -1,5 +1,5 @@
 ==============================================================
-  UDM - Universal DOWNLOAD Manager   v1.1.1 Beta
+  UDM - Universal DOWNLOAD Manager   v1.1.2 Beta
   HOW TO USE (MAC)
 ==============================================================
 
@@ -157,7 +157,7 @@
   - Don't want automatic checks? Options > App.
   - The browser add-on updates by itself as well (Chrome, Edge,
     Brave, Opera reload it; Firefox and the stores update it).
-  - From version 1.1.0, download 1.1.1 by hand once - after that
+  - From 1.1.0 (and 1.1.1 on Mac), download 1.1.2 by hand once - after that
     UDM updates itself.
 
 

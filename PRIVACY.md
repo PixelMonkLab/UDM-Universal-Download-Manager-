@@ -1,6 +1,6 @@
 # UDM – Privacy Policy
 
-_Last updated: 28 November 2026 · applies to the UDM app and the UDM browser add-on (v1.1.1 Beta)_
+_Last updated: 28 November 2026 · applies to the UDM app and the UDM browser add-on (v1.1.2 Beta)_
 
 **Short version: UDM doesn't collect, sell or send your data anywhere. Everything stays on your own computer.**
 

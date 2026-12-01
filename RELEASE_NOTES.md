@@ -1,6 +1,15 @@
-## UDM – Universal **Download** Manager · v1.1.1 Beta
+## UDM – Universal **Download** Manager · v1.1.2 Beta
 
-### 🆕 What's new in 1.1.1
+### 🆕 What's new in 1.1.2
+- **Fixed on Mac: "Couldn't check for updates (CERTIFICATE_VERIFY_FAILED)".** Updates now work on every Mac. **Mac users on 1.1.1: download this version once by hand** – after that UDM updates itself.
+- Fixed on Mac: video thumbnails didn't show in the Video downloader.
+- UDM now trusts both the computer's own security certificates and its built-in ones, so it also works on networks and with antivirus programs that check secure connections.
+- The **Updates** button is always in the toolbar: it checks for a new version, and says "Update 1.x" when one is ready.
+- Clearer message when UDM can't reach GitHub to check for updates.
+- Dates in the list are shorter, so they're no longer cut off ("30 Nov" instead of "30 …026").
+- Videos from plain links are saved as "name.mp4" instead of "name [name].mp4".
+
+### What's new in 1.1.1
 - **Automatic updates:** UDM checks GitHub for new versions (once a day, or Help → Check for updates). Click **Update now**: UDM downloads the update, checks it, pauses your downloads, updates itself and restarts – then shows **what's new**. Your downloads continue where they stopped. The browser add-on (manual install in Chrome/Edge/Brave/Opera) reloads itself with the new version too.
 - **Every browser download goes to UDM**, any file type (images, web pages, text and more), not only some. Only files the web page creates itself (blob links) stay in the browser.
 - **Download catching is more reliable**, even when the add-on was asleep in the background: a second safety net takes over a download a moment later if the first catch was missed.
