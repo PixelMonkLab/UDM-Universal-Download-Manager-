@@ -1,0 +1,22 @@
+# Quick check (about a minute) that the update helper can swap the app files on each system.
+name: Updater test
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["udm_update.py", "tools/test_update_swap.py", ".github/workflows/updater-test.yml"]
+
+jobs:
+  swap:
+    name: Swap app files (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15-intel, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tools/test_update_swap.py

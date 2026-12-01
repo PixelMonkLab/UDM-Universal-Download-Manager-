@@ -187,6 +187,7 @@ def start_swap(new_app: Path, pid: int, relaunch_args=()) -> None:
 $ErrorActionPreference = 'Continue'
 $log = '{logf}'
 function L($m) {{ Add-Content -Path $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss ') + $m) }}
+L 'helper: started, waiting for UDM to quit'
 try {{ Wait-Process -Id {pid} -Timeout 60 -ErrorAction SilentlyContinue }} catch {{}}
 Start-Sleep -Milliseconds 500
 L 'helper: replacing {loc}'
@@ -206,9 +207,16 @@ Start-Process -FilePath '{loc / "UDM.exe"}' {('-ArgumentList ' + repr(args)) if 
 """
         script = new_app.parent.parent / "swap.ps1"
         script.write_text(ps, encoding="utf-8-sig")
-        flags = 0x00000008 | 0x00000200 | 0x08000000   # DETACHED, NEW_PROCESS_GROUP, NO_WINDOW
-        subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
-                          "-File", str(script)], creationflags=flags, close_fds=True)
+        # a hidden console of its own (PowerShell may not run without any console), its own process group,
+        # and - where allowed - outside UDM's job, so it keeps running when UDM quits
+        cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+        base = 0x00000200 | 0x08000000                  # NEW_PROCESS_GROUP, NO_WINDOW
+        try:
+            subprocess.Popen(cmd, creationflags=base | 0x01000000, close_fds=True,   # + BREAKAWAY_FROM_JOB
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            subprocess.Popen(cmd, creationflags=base, close_fds=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         q = lambda p: "'" + str(p).replace("'", "'\\''") + "'"
         old = loc.parent / (loc.name + ".old-udm")
@@ -220,6 +228,7 @@ Start-Process -FilePath '{loc / "UDM.exe"}' {('-ArgumentList ' + repr(args)) if 
             run = f"nohup {q(loc / 'UDM')} {args} >/dev/null 2>&1 &"
         sh = f"""#!/bin/sh
 L() {{ echo "$(date '+%Y-%m-%d %H:%M:%S') $1" >> {q(logf)}; }}
+L "helper: started, waiting for UDM to quit"
 i=0; while kill -0 {pid} 2>/dev/null && [ $i -lt 120 ]; do sleep 0.5; i=$((i+1)); done
 sleep 0.5
 L "helper: replacing {loc}"
