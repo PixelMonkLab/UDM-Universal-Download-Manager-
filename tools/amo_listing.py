@@ -92,7 +92,10 @@ class Amo:
 def main():
     amo = Amo()
     manifest = json.loads((ROOT / "extension-firefox" / "manifest.json").read_text(encoding="utf-8"))
-    guid, version = manifest["browser_specific_settings"]["gecko"]["id"], manifest["version"]
+    guid = manifest["browser_specific_settings"]["gecko"]["id"]
+    # the store copy is numbered X.Y.Z.1: the self-distributed (GitHub) copy already uses X.Y.Z, and Mozilla
+    # allows each number once. X.Y.Z.1 is just above it, and the next release (X.Y.Z+1) is above both.
+    version = manifest["version"] + ".1"
     addon = amo.call("GET", f"/addons/addon/{guid}/?lang=en-US")
     print(f"Add-on {guid}: slug={addon.get('slug')} status={addon.get('status')} "
           f"listed version={(addon.get('current_version') or {}).get('version')}", flush=True)
@@ -125,10 +128,20 @@ def main():
     if any(v["version"] == version and v.get("channel") == "listed" for v in versions):
         print(f"Version {version} is already submitted for the store")
     elif any(v["version"] == version for v in versions):
-        sys.exit(f"Version {version} is already used (self-distributed). Raise the add-on version in "
-                 "extension-chrome/manifest.json and run this again.")
+        sys.exit(f"Version {version} is already used. Raise the add-on version in "
+                 "extension-chrome/manifest.json (with a new release) and run this again.")
     else:
-        zip_path = ROOT / "dist-addons" / "UDM-addon-firefox.zip"
+        import zipfile
+        src = ROOT / "dist-addons" / "UDM-addon-firefox.zip"
+        zip_path = ROOT / "dist-addons" / "UDM-addon-firefox-store.zip"
+        with zipfile.ZipFile(src) as zin, zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == "manifest.json":
+                    m = json.loads(data)
+                    m["version"] = version
+                    data = json.dumps(m, indent=2, ensure_ascii=False).encode()
+                zout.writestr(item, data)
         with open(zip_path, "rb") as f:
             up = amo.call("POST", "/addons/upload/", files={"upload": (zip_path.name, f, "application/zip")},
                           data={"channel": "listed"})
