@@ -1,6 +1,6 @@
 {
   "_help": "When a store approves the add-on, put its link here. UDM's Install button then installs in one click. Leave empty until published.",
-  "firefox": "",
+  "firefox": "https://addons.mozilla.org/firefox/addon/udm-download-manager/",
   "edge": "",
   "chrome": ""
 }
