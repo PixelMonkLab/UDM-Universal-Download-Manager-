@@ -418,7 +418,8 @@ class MainActivity : ComponentActivity() {
                         Status.RUNNING -> listOfNotNull("${(j.progress * 100).toInt()}%",
                             if (j.kind == "file" && j.sizeBytes > 0) "${bytes(j.doneBytes).ifEmpty { "0 B" }} of ${bytes(j.sizeBytes)}" else null,
                             j.speed.ifEmpty { null }).joinToString(" · ") to UdmBlue
-                        Status.PAUSED -> "Paused · ${(j.progress * 100).toInt()}%" to UdmAmber
+                        Status.PAUSED -> (if (j.kind == "file" && j.sizeBytes > 0) "Paused · ${bytes(j.doneBytes).ifEmpty { "0 B" }} of ${bytes(j.sizeBytes)}"
+                            else "Paused · ${(j.progress * 100).toInt()}%") to UdmAmber
                         Status.DONE -> listOf(j.choiceLabel, bytes(j.sizeBytes)).filter { it.isNotEmpty() }.joinToString(" · ") to UdmGreen
                         Status.ERROR -> (j.error ?: "Failed") to UdmRed
                     }

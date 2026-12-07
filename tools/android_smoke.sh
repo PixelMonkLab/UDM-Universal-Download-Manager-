@@ -76,24 +76,22 @@ echo "== 4b. Pause and resume a 1 GB file"
 HUGE="https://proof.ovh.net/files/10Gb.dat"
 adb shell am start -n $PKG/.MainActivity --es udm_file "$HUGE"
 sleep 6
+done_bytes() { adb shell run-as $PKG cat files/jobs.json > /tmp/jobs.json; python3 -c "import json;print(([j.get('doneBytes',0) for j in json.load(open('/tmp/jobs.json')) if 'ovh' in j['url']] or [0])[0])"; }
 adb shell am start -n $PKG/.MainActivity --ez udm_pause_all true
 sleep 3
 shot 06-paused
-p1=$(adb shell cat /data/local/tmp/none 2>/dev/null; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml | grep -o 'Paused · [0-9]*%' | head -1)
-echo "after pause: $p1"
-[ -z "$p1" ] && adb shell cat /sdcard/ui.xml | grep -o 'text="[^"]\+"' | head -30
-sleep 5
-p1b=$(adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml | grep -o 'Paused · [0-9]*%' | head -1)
-[ -n "$p1" ] && [ "$p1" = "$p1b" ] && echo "OK stays paused at $p1" || { echo "FAIL not paused ($p1 / $p1b)"; fail=1; }
+b1=$(done_bytes); sleep 5; b1b=$(done_bytes)
+echo "paused at $b1 bytes, 5 s later $b1b"
+[ "$b1" -gt 0 ] && [ "$b1" = "$b1b" ] && echo "OK stays paused" || { echo "FAIL not paused"; fail=1; }
 adb shell am start -n $PKG/.MainActivity --ez udm_resume_all true
-sleep 8
+sleep 10
 adb shell am start -n $PKG/.MainActivity --ez udm_pause_all true
 sleep 3
 shot 07-resumed-then-paused
-p2=$(adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml | grep -o 'Paused · [0-9]*%' | head -1)
-echo "after resume: $p2"
-n1=$(echo "$p1" | grep -o '[0-9]*'); n2=$(echo "$p2" | grep -o '[0-9]*')
-[ -n "$n2" ] && [ "${n2:-0}" -gt "${n1:-0}" ] && echo "OK resumed from $n1% to $n2%" || { echo "FAIL resume didn't continue"; fail=1; }
+b2=$(done_bytes)
+echo "after resume: $b2 bytes"
+adb shell ls -la /sdcard/Android/data/$PKG/files/work/*/ 2>/dev/null | head
+[ "$b2" -gt "$b1" ] && echo "OK continued from $b1 to $b2 bytes" || { echo "FAIL resume didn't continue"; fail=1; }
 
 echo "== 5. Built-in browser finds the video on a page"
 adb shell am start -n $PKG/.MainActivity --es udm_browser "https://www.w3schools.com/html/html5_video.asp"
