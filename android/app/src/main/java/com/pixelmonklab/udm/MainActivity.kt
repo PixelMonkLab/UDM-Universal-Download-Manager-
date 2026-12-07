@@ -79,10 +79,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var bubbleOn by mutableStateOf(false)
     private var wantBubble = false
+    private var update by mutableStateOf<Release?>(null)
+    private var showUpdate by mutableStateOf(false)
+    private var updateProgress by mutableStateOf(-1f)
+    private var updateError by mutableStateOf<String?>(null)
+    private var whatsNew by mutableStateOf<Pair<String, String>?>(null)
+    private var showAbout by mutableStateOf(false)
+    private var engineMsg by mutableStateOf<String?>(null)
 
     private val askNotes = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -99,7 +115,99 @@ class MainActivity : ComponentActivity() {
             askNotes.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         debugHooks(intent)
-        setContent { UdmTheme { Home() } }
+        whatsNew = Updater.takeWhatsNew(this)
+        autoChecks()
+        setContent { UdmTheme { Home(); Dialogs() } }
+    }
+
+    /** Once every 6 hours: is there a newer UDM? Once a week: refresh the video engine (yt-dlp) so sites keep working. */
+    private fun autoChecks() {
+        val p = getSharedPreferences("udm", MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (now - p.getLong("update_checked", 0) > 6 * 3600_000L) lifecycleScope.launch {
+            runCatching { Updater.check() }.getOrNull()?.let { r ->
+                p.edit().putLong("update_checked", now).apply()
+                if (Updater.isNewer(r.version, BuildConfig.VERSION_NAME)) update = r
+            }
+        }
+        if (now - p.getLong("engine_updated", 0) > 7 * 24 * 3600_000L) lifecycleScope.launch {
+            runCatching { Engine.updateEngine(this@MainActivity) }.onSuccess {
+                p.edit().putLong("engine_updated", now).apply()
+            }
+        }
+    }
+
+    private fun checkNow() = lifecycleScope.launch {
+        Toast.makeText(this@MainActivity, "Checking for updates…", Toast.LENGTH_SHORT).show()
+        val r = runCatching { Updater.check() }
+        val rel = r.getOrNull()
+        when {
+            r.isFailure -> Toast.makeText(this@MainActivity, "Couldn't reach GitHub. Check your internet.", Toast.LENGTH_LONG).show()
+            rel != null && Updater.isNewer(rel.version, BuildConfig.VERSION_NAME) -> { update = rel; showUpdate = true }
+            else -> Toast.makeText(this@MainActivity, "UDM ${BuildConfig.VERSION_NAME} is the newest version.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun installUpdate(r: Release) {
+        if (!Updater.canInstall(this)) {
+            Toast.makeText(this, "Allow UDM to install updates, then tap Update again", Toast.LENGTH_LONG).show()
+            Updater.askInstallPermission(this); return
+        }
+        updateError = null
+        updateProgress = 0f
+        lifecycleScope.launch {
+            runCatching { Updater.downloadAndInstall(this@MainActivity, r) { updateProgress = it } }
+                .onFailure { updateError = it.message ?: "Update failed"; updateProgress = -1f }
+                .onSuccess { updateProgress = 1f }
+        }
+    }
+
+    private fun updateEngine() = lifecycleScope.launch {
+        engineMsg = "Updating the video engine…"
+        engineMsg = runCatching { Engine.updateEngine(this@MainActivity) }.fold(
+            { if (it.contains("ALREADY", true)) "The video engine is already up to date (${Engine.engineVersion(this@MainActivity)})."
+              else "Video engine updated to ${Engine.engineVersion(this@MainActivity)}." },
+            { "Couldn't update the video engine: ${it.message?.take(120)}" })
+        getSharedPreferences("udm", MODE_PRIVATE).edit().putLong("engine_updated", System.currentTimeMillis()).apply()
+    }
+
+    @Composable
+    private fun Dialogs() {
+        whatsNew?.let { (v, notes) ->
+            AlertDialog(onDismissRequest = { whatsNew = null },
+                title = { Text("What's new in UDM $v") },
+                text = { Text(notes.ifBlank { "UDM was updated." }.take(3000), Modifier.verticalScroll(rememberScrollState())) },
+                confirmButton = { TextButton(onClick = { whatsNew = null }) { Text("OK") } })
+        }
+        update?.takeIf { showUpdate }?.let { r ->
+            AlertDialog(onDismissRequest = { if (updateProgress < 0f) showUpdate = false },
+                title = { Text("UDM ${r.version} is available") },
+                text = {
+                    Column {
+                        Text("You have ${BuildConfig.VERSION_NAME}.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(8.dp))
+                        Text(r.notes.take(1500), Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+                            style = MaterialTheme.typography.bodySmall)
+                        if (updateProgress >= 0f) {
+                            Spacer(Modifier.height(10.dp))
+                            LinearProgressIndicator(progress = { updateProgress }, Modifier.fillMaxWidth())
+                            Text(if (updateProgress >= 1f) "Installing…" else "Downloading update… ${(updateProgress * 100).toInt()}%",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        updateError?.let { Text(it, color = UdmRed, style = MaterialTheme.typography.bodySmall) }
+                    }
+                },
+                confirmButton = { Button(onClick = { installUpdate(r) }, enabled = updateProgress < 0f) { Text("Update") } },
+                dismissButton = { TextButton(onClick = { showUpdate = false; updateProgress = -1f }) { Text("Later") } })
+        }
+        engineMsg?.let { m ->
+            AlertDialog(onDismissRequest = { engineMsg = null }, title = { Text("Video engine") }, text = { Text(m) },
+                confirmButton = { TextButton(onClick = { engineMsg = null }) { Text("OK") } })
+        }
+        if (showAbout) AlertDialog(onDismissRequest = { showAbout = false },
+            title = { Text("UDM ${BuildConfig.VERSION_NAME}") },
+            text = { Text("Universal Download Manager for Android.\nVideo engine: yt-dlp ${Engine.engineVersion(this)} with FFmpeg.\n\nDownloads stay on your phone. Nothing is sent anywhere else.") },
+            confirmButton = { TextButton(onClick = { showAbout = false }) { Text("OK") } })
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -175,7 +283,19 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     actions = {
-                        if (jobs.any { it.status == Status.DONE }) TextButton(onClick = { Jobs.clearFinished() }) { Text("Clear finished") }
+                        var menu by remember { mutableStateOf(false) }
+                        if (update != null) IconButton(onClick = { showUpdate = true }) {
+                            Icon(Icons.Filled.SystemUpdate, "Update available", tint = UdmGreen)
+                        }
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Menu") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Browser") }, onClick = { menu = false; BrowserActivity.open(this@MainActivity) })
+                            if (jobs.any { it.status == Status.DONE })
+                                DropdownMenuItem(text = { Text("Clear finished") }, onClick = { menu = false; Jobs.clearFinished() })
+                            DropdownMenuItem(text = { Text("Check for updates") }, onClick = { menu = false; checkNow() })
+                            DropdownMenuItem(text = { Text("Update video engine") }, onClick = { menu = false; updateEngine() })
+                            DropdownMenuItem(text = { Text("About UDM") }, onClick = { menu = false; showAbout = true })
+                        }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 )
@@ -188,6 +308,19 @@ class MainActivity : ComponentActivity() {
             }
             LazyColumn(Modifier.fillMaxSize().padding(pad), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                update?.let { r ->
+                    item {
+                        Card(colors = CardDefaults.cardColors(containerColor = UdmGreen.copy(alpha = .15f)),
+                            modifier = Modifier.clickable { showUpdate = true }) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.SystemUpdate, null, tint = UdmGreen)
+                                Spacer(Modifier.width(10.dp))
+                                Text("UDM ${r.version} is available", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                                TextButton(onClick = { showUpdate = true }) { Text("Update") }
+                            }
+                        }
+                    }
+                }
                 item { LinkCard() }
                 item { BubbleCard() }
                 item {

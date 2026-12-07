@@ -4,9 +4,8 @@ on:
   push:
     branches: [main, android-app]
     paths: ["android/**", ".github/workflows/android.yml", "tools/android_smoke.sh"]
-  pull_request:
-    paths: ["android/**", ".github/workflows/android.yml", "tools/android_smoke.sh"]
   workflow_dispatch:
+  workflow_call:          # used by "Build UDM apps" to attach the APKs to releases
 
 jobs:
   build-test:
@@ -24,8 +23,24 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      - name: Release signing key (secret UDM_ANDROID_KEYSTORE)
+        env:
+          KS: ${{ secrets.UDM_ANDROID_KEYSTORE }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/udm.jks"
+            echo "UDM_KEYSTORE=$RUNNER_TEMP/udm.jks" >> "$GITHUB_ENV"
+            echo "SIGNED=1" >> "$GITHUB_ENV"
+          else
+            echo "No signing key secret: APKs are for testing only (not attached to releases)."
+          fi
+
       - name: Build APKs
         working-directory: android
+        env:
+          UDM_KEYSTORE_PASSWORD: ${{ secrets.UDM_ANDROID_KEYSTORE_PASSWORD }}
+          UDM_KEY_ALIAS: udm
+          UDM_KEY_PASSWORD: ${{ secrets.UDM_ANDROID_KEYSTORE_PASSWORD }}
         run: gradle --no-daemon assembleDebug assembleRelease
 
       - name: Name the APKs
@@ -36,7 +51,9 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64; do
             f=$(ls app-$abi-release*.apk | head -1)
             case $abi in arm64-v8a) n=arm64;; armeabi-v7a) n=arm32;; x86_64) n=x86_64;; esac
-            cp "$f" "$GITHUB_WORKSPACE/dist/UDM-Android-$n.apk"
+            # only APKs signed with UDM's own key go into releases (so updates install over older versions)
+            if [ "${SIGNED:-}" = 1 ]; then out="UDM-Android-$n.apk"; else out="TEST-ONLY-UDM-Android-$n.apk"; fi
+            cp "$f" "$GITHUB_WORKSPACE/dist/$out"
           done
           ls -la "$GITHUB_WORKSPACE/dist"
 

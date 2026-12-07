@@ -73,7 +73,7 @@ echo "size=$size"
 [ $ok = 1 ] && [ "${size:-0}" -gt 30000000 ] && echo "OK 30 MB file complete" || { echo "FAIL big file"; fail=1; }
 
 echo "== 4b. Pause and resume a 1 GB file"
-HUGE="https://ash-speed.hetzner.com/1GB.bin"
+HUGE="https://proof.ovh.net/files/10Gb.dat"
 adb shell am start -n $PKG/.MainActivity --es udm_file "$HUGE"
 sleep 6
 adb shell am start -n $PKG/.MainActivity --ez udm_pause_all true
@@ -81,6 +81,7 @@ sleep 3
 shot 06-paused
 p1=$(adb shell cat /data/local/tmp/none 2>/dev/null; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml | grep -o 'Paused · [0-9]*%' | head -1)
 echo "after pause: $p1"
+[ -z "$p1" ] && adb shell cat /sdcard/ui.xml | grep -o 'text="[^"]\+"' | head -30
 sleep 5
 p1b=$(adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml | grep -o 'Paused · [0-9]*%' | head -1)
 [ -n "$p1" ] && [ "$p1" = "$p1b" ] && echo "OK stays paused at $p1" || { echo "FAIL not paused ($p1 / $p1b)"; fail=1; }

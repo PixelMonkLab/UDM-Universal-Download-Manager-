@@ -5,7 +5,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-val udmVersion = "1.0.0-beta"
+// The phone app has the same version as desktop UDM (read from app.py), so one GitHub release covers all.
+val udmVersion: String = Regex("""APP_VERSION\s*=\s*"([^"]+)"""")
+    .find(rootProject.file("../app.py").readText())?.groupValues?.get(1) ?: "0.0.0"
+val udmVersionCode: Int = Regex("""(\d+)\.(\d+)\.(\d+)""").find(udmVersion)!!.destructured.let { (a, b, c) ->
+    a.toInt() * 1_000_000 + b.toInt() * 10_000 + c.toInt() * 100 + (if (udmVersion.contains("-")) 0 else 50)
+}
 
 android {
     namespace = "com.pixelmonklab.udm"
@@ -15,7 +20,7 @@ android {
         applicationId = "com.pixelmonklab.udm"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = udmVersionCode
         versionName = udmVersion
     }
 

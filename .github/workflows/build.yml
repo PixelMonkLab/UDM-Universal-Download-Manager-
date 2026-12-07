@@ -176,6 +176,11 @@ jobs:
             UDM-Linux.zip
             dist-addons/*.zip
 
+  android:
+    name: Android app (APK)
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
   release:
     name: Publish release
     # Publish what was built even when GitHub couldn't run a Mac build (no free Macs - GitHub reports that
@@ -184,7 +189,7 @@ jobs:
     if: >-
       always() && (github.event_name == 'release' || inputs.release_tag != '')
       && needs.windows.result == 'success' && needs.packages.result == 'success'
-    needs: [windows, mac, packages, firefox]
+    needs: [windows, mac, packages, firefox, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -197,7 +202,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
         run: |
-          files=$(find out \( -name '*.zip' -o -name '*.xpi' -o -name 'firefox-updates.json' \) | sort)   # not the screenshots
+          files=$(find out \( -name '*.zip' -o -name '*.xpi' -o -name 'firefox-updates.json' -o -name 'UDM-Android-*.apk' \) | sort)   # not the screenshots
           echo "$files"
           notes="RELEASE_NOTES.md"; [ -f "$notes" ] || echo "UDM ${TAG}" > "$notes"
           title="UDM ${TAG#v}"; title="${title/-beta/ Beta}"

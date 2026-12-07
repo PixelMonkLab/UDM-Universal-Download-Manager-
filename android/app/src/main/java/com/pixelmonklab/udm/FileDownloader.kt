@@ -48,8 +48,16 @@ class FileDownloader(
     fun run(): File {
         dir.mkdirs()
         var state = runCatching { JSONObject(stateFile.readText()) }.getOrNull()
-        val probe = open(job.url, 0)
-        val code = try { probe.responseCode } catch (e: IOException) { probe.disconnect(); throw e }
+        var probe = open(job.url, 0)
+        var code = -1
+        for (attempt in 1..4) {
+            try { code = probe.responseCode; break } catch (e: IOException) {
+                probe.disconnect()
+                if (stopped || attempt == 4) throw e
+                Thread.sleep(1500L * attempt)
+                probe = open(job.url, 0)
+            }
+        }
         if (code == 403 || code == 410 || code == 401) {
             probe.disconnect()
             throw LinkExpired("HTTP Error $code: the download address expired or was refused")
