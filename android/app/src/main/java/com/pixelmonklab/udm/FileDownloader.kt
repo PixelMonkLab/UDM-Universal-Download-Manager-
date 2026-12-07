@@ -141,6 +141,7 @@ class FileDownloader(
                         synchronized(errors) { errors += e }; stopped = true; return@thread
                     } catch (e: IOException) {
                         if (stopped) return@thread
+                        android.util.Log.w("UDM", "part ${p.start}: ${e.message}")
                         if (!ranges) { synchronized(errors) { errors += e }; stopped = true; return@thread }
                         attempt++
                         if (attempt > 6) { synchronized(errors) { errors += e }; stopped = true; return@thread }

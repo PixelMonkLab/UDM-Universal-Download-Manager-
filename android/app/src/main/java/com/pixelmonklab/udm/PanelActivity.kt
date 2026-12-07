@@ -155,7 +155,7 @@ class PanelActivity : ComponentActivity() {
             var firstError: Throwable? = null
             var info: MediaInfo? = try {
                 Engine.probe(this@PanelActivity, url, referer)
-            } catch (e: Throwable) { firstError = e; null }
+            } catch (e: Throwable) { android.util.Log.w("UDM", "probe failed: $url", e); firstError = e; null }
             // The site itself isn't supported: use the video streams the browser saw on the page instead.
             if (info == null || info.choices.isEmpty()) {
                 val ordered = streams.sortedBy { s ->

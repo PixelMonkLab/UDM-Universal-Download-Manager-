@@ -84,7 +84,8 @@ b1=$(done_bytes); sleep 5; b1b=$(done_bytes)
 echo "paused at $b1 bytes, 5 s later $b1b"
 [ "$b1" -gt 0 ] && [ "$b1" = "$b1b" ] && echo "OK stays paused" || { echo "FAIL not paused"; fail=1; }
 adb shell am start -n $PKG/.MainActivity --ez udm_resume_all true
-sleep 10
+for i in $(seq 1 20); do sleep 3; [ "$(done_bytes)" -gt "$b1" ] && break; done
+sleep 3
 adb shell am start -n $PKG/.MainActivity --ez udm_pause_all true
 sleep 3
 shot 07-resumed-then-paused
@@ -102,6 +103,30 @@ if adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /s
 else
   echo "CHECK browser button not seen"
 fi
+
+echo "== 6. Firefox add-on connection (127.0.0.1:5757), app in the background"
+adb shell am start -n $PKG/.MainActivity --ez udm_firefox true
+sleep 3
+adb shell input keyevent KEYCODE_HOME
+sleep 3
+adb forward tcp:5757 tcp:5757
+H='-H X-VideoGrab:1 -H Content-Type:application/json'
+echo "ping: $(curl -s -m 5 $H http://127.0.0.1:5757/api/ping)"
+code=$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:5757/api/ping)
+[ "$code" = 403 ] && echo "OK calls without the add-on header are refused" || { echo "FAIL no-header call got $code"; fail=1; }
+r=$(curl -s -m 10 $H -d '{"url":"https://www.w3schools.com/html/movie.mp4","filename":"from-firefox.mp4","referer":"https://www.w3schools.com/"}' http://127.0.0.1:5757/api/fetch)
+echo "fetch: $r"
+jid=$(echo "$r" | python3 -c "import json,sys;print(json.load(sys.stdin).get('job_id',''))")
+st=""
+for i in $(seq 1 40); do
+  p=$(curl -s -m 5 $H http://127.0.0.1:5757/api/progress/$jid); st=$(echo "$p" | python3 -c "import json,sys;print(json.load(sys.stdin).get('status',''))")
+  [ "$st" = done ] || [ "$st" = error ] && break; sleep 2
+done
+echo "progress: $p"
+[ "$st" = done ] && echo "OK add-on download finished while UDM was in the background" || { echo "FAIL add-on download: $st"; fail=1; log; }
+r=$(curl -s -m 60 $H -d '{"url":"https://www.w3schools.com/html/mov_bbb.mp4"}' http://127.0.0.1:5757/api/info)
+echo "info: $r"
+echo "$r" | grep -q '"title"' && echo "OK info works" || echo "CHECK info"
 
 echo "== log"
 log

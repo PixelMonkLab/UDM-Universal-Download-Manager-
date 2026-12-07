@@ -22,7 +22,10 @@ object Cookies {
     }
 
     /** Writes a cookies.txt (Netscape format, what yt-dlp reads) for this link's site, or null if not logged in there. */
-    fun fileFor(ctx: Context, vararg urls: String?): File? {
+    fun fileFor(ctx: Context, vararg urls: String?): File? =
+        runCatching { write(ctx, *urls) }.onFailure { android.util.Log.w("UDM", "cookies skipped", it) }.getOrNull()
+
+    private fun write(ctx: Context, vararg urls: String?): File? {
         val lines = mutableListOf<String>()
         val seen = mutableSetOf<String>()
         val bases = urls.filterNotNull().mapNotNull { Uri.parse(it).host }.map { it to baseDomain(it) }.distinctBy { it.second }

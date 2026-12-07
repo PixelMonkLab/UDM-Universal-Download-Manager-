@@ -46,13 +46,11 @@ class BubbleService : Service() {
 
         fun canDraw(ctx: Context) = Settings.canDrawOverlays(ctx)
 
-        fun start(ctx: Context) {
-            if (!canDraw(ctx)) return
-            ContextCompat.startForegroundService(ctx, Intent(ctx, BubbleService::class.java))
-        }
-
-        fun stop(ctx: Context) {
-            ctx.stopService(Intent(ctx, BubbleService::class.java))
+        /** Runs while the bubble or "Catch Firefox downloads" is on; stops when neither is. */
+        fun refresh(ctx: Context) {
+            val needed = (Prefs.bubble(ctx) && canDraw(ctx)) || Prefs.firefox(ctx)
+            if (needed) runCatching { ContextCompat.startForegroundService(ctx, Intent(ctx, BubbleService::class.java)) }
+            else ctx.stopService(Intent(ctx, BubbleService::class.java))
         }
     }
 
@@ -60,6 +58,7 @@ class BubbleService : Service() {
     private var bubble: BubbleView? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var closeTarget: CloseView? = null
+    private var server: LocalServer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -68,19 +67,10 @@ class BubbleService : Service() {
         super.onCreate()
         wm = getSystemService(WindowManager::class.java)
         // Show the window first: on Android 15 a foreground service may only start while an overlay is visible.
-        if (canDraw(this)) showBubble()
-        val stop = PendingIntent.getService(this, 3, Intent(this, BubbleService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE)
-        val note = NotificationCompat.Builder(this, Notify.CH_BUBBLE)
-            .setSmallIcon(R.drawable.ic_udm_mono)
-            .setContentTitle("UDM bubble is on")
-            .setContentText("Copy a video link in any app, then tap the bubble")
-            .setOngoing(true)
-            .setContentIntent(Notify.openApp(this))
-            .addAction(0, "Hide bubble", stop)
-            .build()
+        if (Prefs.bubble(this) && canDraw(this)) showBubble()
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
-        ServiceCompat.startForeground(this, NOTE_ID, note, type)
+        ServiceCompat.startForeground(this, NOTE_ID, note(), type)
+        sync()
         scope.launch {
             Jobs.all.collectLatest { list ->
                 val active = list.filter { it.status == Status.RUNNING || it.status == Status.QUEUED }
@@ -89,13 +79,40 @@ class BubbleService : Service() {
         }
     }
 
+    private fun note(): android.app.Notification {
+        val bubbleOn = bubble != null
+        val firefox = Prefs.firefox(this)
+        val stop = PendingIntent.getService(this, 3, Intent(this, BubbleService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Builder(this, Notify.CH_BUBBLE)
+            .setSmallIcon(R.drawable.ic_udm_mono)
+            .setContentTitle(when {
+                bubbleOn && firefox -> "UDM bubble is on · catching Firefox downloads"
+                bubbleOn -> "UDM bubble is on"
+                else -> "UDM is catching Firefox downloads"
+            })
+            .setContentText(if (bubbleOn) "Copy a video link in any app, then tap the bubble"
+                else "Downloads from the UDM add-on in Firefox come to UDM")
+            .setOngoing(true)
+            .setContentIntent(Notify.openApp(this))
+            .apply { if (bubbleOn) addAction(0, "Hide bubble", stop) }
+            .build()
+    }
+
+    /** Matches the bubble and the Firefox connection to the settings; stops when neither is wanted. */
+    private fun sync() {
+        val wantBubble = Prefs.bubble(this) && canDraw(this)
+        if (wantBubble && bubble == null) showBubble()
+        if (!wantBubble && bubble != null) { runCatching { wm.removeView(bubble) }; bubble = null }
+        if (Prefs.firefox(this)) { if (server == null) server = LocalServer(applicationContext).also { it.start() } }
+        else { server?.stop(); server = null }
+        if (bubble == null && server == null) { stopSelf(); return }
+        runCatching { getSystemService(android.app.NotificationManager::class.java).notify(NOTE_ID, note()) }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP || !canDraw(this)) {
-            Prefs.setBubble(this, false)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (bubble == null) showBubble()
+        if (intent?.action == ACTION_STOP) Prefs.setBubble(this, false)
+        sync()
         return START_STICKY
     }
 
@@ -143,7 +160,7 @@ class BubbleService : Service() {
                         val close = nearClose(e.rawX, e.rawY)
                         hideClose()
                         if (close) {
-                            Prefs.setBubble(this, false); stopSelf()
+                            Prefs.setBubble(this, false); sync()
                         } else snapToEdge(v, lp)
                     } else if (e.actionMasked == MotionEvent.ACTION_UP) {
                         v.performClick()
@@ -198,6 +215,7 @@ class BubbleService : Service() {
     }
 
     override fun onDestroy() {
+        server?.stop()
         scope.cancel()
         hideClose()
         bubble?.let { runCatching { wm.removeView(it) } }

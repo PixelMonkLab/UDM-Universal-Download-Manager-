@@ -12,8 +12,8 @@ object Errors {
         return when {
             raw.contains("Unsupported URL", true) ->
                 "This link isn't a video UDM can download. Open the video itself and copy its link."
-            raw.contains("logged-in", true) || raw.contains("login", true) || raw.contains("cookies", true) ||
-                raw.contains("sign in", true) || raw.contains("private", true) ->
+            Regex("""logged[- ]in|log in|login required|sign in to|--cookies|cookies-from-browser|private video|This video is private""",
+                RegexOption.IGNORE_CASE).containsMatchIn(raw) ->
                 "${site ?: "This site"} wants you to be logged in to download this video."
             raw.contains("Unable to resolve host", true) || raw.contains("Network is unreachable", true) ->
                 "No internet connection."

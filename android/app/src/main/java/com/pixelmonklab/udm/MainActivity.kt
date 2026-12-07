@@ -91,6 +91,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var bubbleOn by mutableStateOf(false)
+    private var firefoxOn by mutableStateOf(false)
     private var wantBubble = false
     private var update by mutableStateOf<Release?>(null)
     private var showUpdate by mutableStateOf(false)
@@ -106,7 +107,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         bubbleOn = Prefs.bubble(this) && BubbleService.canDraw(this)
-        if (bubbleOn) BubbleService.start(this)
+        firefoxOn = Prefs.firefox(this)
+        BubbleService.refresh(this)
         // Downloads that were running when the app was closed continue now.
         if (Jobs.all.value.any { it.status == Status.QUEUED }) DownloadService.send(this, DownloadService.ACTION_KICK)
         if (Build.VERSION.SDK_INT >= 33 && !Prefs.askedNotifications(this) &&
@@ -219,6 +221,7 @@ class MainActivity : ComponentActivity() {
     private fun debugHooks(i: Intent) {
         if (!BuildConfig.DEBUG) return
         if (i.getBooleanExtra("udm_bubble", false)) setBubble(true)
+        if (i.getBooleanExtra("udm_firefox", false)) setFirefox(true)
         i.getStringExtra("udm_browser")?.let { BrowserActivity.open(this, it) }
         i.getStringExtra("udm_file")?.let { u ->
             DownloadService.enqueue(this, Job(url = u, title = u.substringAfterLast('/'), choiceLabel = "File",
@@ -244,7 +247,14 @@ class MainActivity : ComponentActivity() {
         }
         Prefs.setBubble(this, on)
         bubbleOn = on
-        if (on) BubbleService.start(this) else BubbleService.stop(this)
+        BubbleService.refresh(this)
+    }
+
+    private fun setFirefox(on: Boolean) {
+        Prefs.setFirefox(this, on)
+        firefoxOn = on
+        BubbleService.refresh(this)
+        if (on) Toast.makeText(this, "Now install the UDM add-on in Firefox (button below)", Toast.LENGTH_LONG).show()
     }
 
     private fun open(job: Job) {
@@ -323,6 +333,7 @@ class MainActivity : ComponentActivity() {
                 }
                 item { LinkCard() }
                 item { BubbleCard() }
+                item { FirefoxCard() }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState())) {
@@ -393,6 +404,30 @@ class MainActivity : ComponentActivity() {
                 }
                 Spacer(Modifier.width(10.dp))
                 Switch(checked = bubbleOn, onCheckedChange = { setBubble(it) }, modifier = Modifier.testTag("bubble_switch"))
+            }
+        }
+    }
+
+    @Composable
+    private fun FirefoxCard() {
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp)) {
+                Row(Modifier.clickable { setFirefox(!firefoxOn) }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Catch Firefox downloads", fontWeight = FontWeight.SemiBold)
+                        Text("With the UDM add-on in Firefox for Android, its downloads and videos go to UDM, like on a computer.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Switch(checked = firefoxOn, onCheckedChange = { setFirefox(it) }, modifier = Modifier.testTag("firefox_switch"))
+                }
+                if (firefoxOn) TextButton(onClick = {
+                    val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://addons.mozilla.org/android/addon/udm-download-manager/"))
+                        .setPackage("org.mozilla.firefox")
+                    try { startActivity(i) } catch (_: ActivityNotFoundException) {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=org.mozilla.firefox")))
+                    }
+                }) { Text("Get the add-on in Firefox") }
             }
         }
     }

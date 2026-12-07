@@ -28,6 +28,8 @@ object Prefs {
     fun setBubble(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("bubble", on).apply()
     fun bubblePos(ctx: Context): Pair<Int, Int> = p(ctx).getInt("bx", -1) to p(ctx).getInt("by", 400)
     fun setBubblePos(ctx: Context, x: Int, y: Int) = p(ctx).edit().putInt("bx", x).putInt("by", y).apply()
+    fun firefox(ctx: Context) = p(ctx).getBoolean("firefox", false)
+    fun setFirefox(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("firefox", on).apply()
     fun lastChoice(ctx: Context) = p(ctx).getString("choice", "Best") ?: "Best"
     fun setLastChoice(ctx: Context, label: String) = p(ctx).edit().putString("choice", label).apply()
     fun askedNotifications(ctx: Context) = p(ctx).getBoolean("asked_notes", false)
