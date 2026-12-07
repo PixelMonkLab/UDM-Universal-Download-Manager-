@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
     <application
@@ -80,6 +83,18 @@
         </activity>
 
         <receiver android:name=".InstallReceiver" android:exported="false" />
+
+        <activity
+            android:name=".RecordActivity"
+            android:exported="false"
+            android:theme="@style/Theme.UDM.Invisible"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.pixelmonklab.udm.record" />
+
+        <service
+            android:name=".RecorderService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone" />
 
         <service
             android:name=".DownloadService"

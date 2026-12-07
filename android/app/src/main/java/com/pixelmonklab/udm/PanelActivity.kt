@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -253,6 +254,17 @@ class PanelActivity : ComponentActivity() {
             Spacer(Modifier.height(12.dp))
             Button(onClick = { findUrl(text)?.let { start(it) } }, enabled = findUrl(text) != null,
                 modifier = Modifier.fillMaxWidth()) { Text("Find video") }
+            RecordInstead()
+        }
+    }
+
+    /** For videos without a link: record the screen with its sound instead. */
+    @Composable
+    private fun RecordInstead() {
+        TextButton(onClick = { finish(); Recording.start(this@PanelActivity) }, modifier = Modifier.testTag("record")) {
+            Icon(Icons.Filled.FiberManualRecord, null, tint = UdmRed, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("No link? Record the screen instead")
         }
     }
 
@@ -284,6 +296,7 @@ class PanelActivity : ComponentActivity() {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
             }
+            RecordInstead()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = { state = PanelState.NeedLink }) { Text("Other link") }
                 Spacer(Modifier.width(8.dp))

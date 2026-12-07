@@ -82,6 +82,7 @@ import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -223,6 +224,7 @@ class MainActivity : ComponentActivity() {
         if (!BuildConfig.DEBUG) return
         if (i.getBooleanExtra("udm_bubble", false)) setBubble(true)
         if (i.getBooleanExtra("udm_firefox", false)) setFirefox(true)
+        if (i.getBooleanExtra("udm_record", false)) Recording.start(this)
         i.getStringExtra("udm_browser")?.let { BrowserActivity.open(this, it) }
         i.getStringExtra("udm_file")?.let { u ->
             DownloadService.enqueue(this, Job(url = u, title = u.substringAfterLast('/'), choiceLabel = "File",
@@ -301,6 +303,7 @@ class MainActivity : ComponentActivity() {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Menu") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("Browser") }, onClick = { menu = false; BrowserActivity.open(this@MainActivity) })
+                            DropdownMenuItem(text = { Text("Record screen (video without a link)") }, onClick = { menu = false; Recording.start(this@MainActivity) })
                             if (jobs.any { it.status == Status.DONE })
                                 DropdownMenuItem(text = { Text("Clear finished") }, onClick = { menu = false; Jobs.clearFinished() })
                             DropdownMenuItem(text = { Text("Check for updates") }, onClick = { menu = false; checkNow() })
@@ -441,7 +444,7 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.size(width = 76.dp, height = 48.dp).clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
                     if (j.thumbnail != null) AsyncImage(j.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    else Icon(if (j.audio != null) Icons.Filled.MusicNote else Icons.Filled.Download, null,
+                    else Icon(if (j.audio != null) Icons.Filled.MusicNote else if (j.kind == "recording") Icons.Filled.Videocam else Icons.Filled.Download, null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.width(12.dp))

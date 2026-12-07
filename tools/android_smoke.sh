@@ -147,6 +147,44 @@ r=$(curl -s -m 60 $H -d '{"url":"https://www.w3schools.com/html/mov_bbb.mp4"}' h
 echo "info: $r"
 echo "$r" | grep -q '"title"' && echo "OK info works" || echo "CHECK info"
 
+echo "== 7. Record the screen (for videos without a link)"
+tap_text() {   # tap the on-screen button whose text matches $1
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  adb shell cat /sdcard/ui.xml > /tmp/ui.xml
+  python3 - "$1" <<'PY'
+import re,sys,subprocess
+x=open('/tmp/ui.xml',encoding='utf-8',errors='ignore').read()
+for m in re.finditer(r'<node [^>]*>', x):
+    n=m.group(0)
+    t=re.search(r' text="([^"]*)"',n); b=re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',n)
+    if t and b and re.fullmatch(sys.argv[1], t.group(1), re.I):
+        a=list(map(int,b.groups())); subprocess.run(["adb","shell","input","tap",str((a[0]+a[2])//2),str((a[1]+a[3])//2)]); print("tapped",t.group(1)); break
+else: print("no button", sys.argv[1])
+PY
+}
+adb shell am start -n $PKG/.MainActivity --ez udm_record true
+sleep 4
+shot 10-record-permission
+tap_text "Start( now| recording)?"
+sleep 3
+for k in 1 2 3; do adb shell input swipe 900 1200 200 1200 300; sleep 1; adb shell input swipe 200 1200 900 1200 300; sleep 1; done
+shot 11-recording
+adb shell am start -n $PKG/.MainActivity --ez udm_record true
+ok=0
+for i in $(seq 1 20); do
+  if adb shell content query --uri content://media/external/video/media --projection _display_name 2>/dev/null | grep -q "Screen recording"; then ok=1; break; fi
+  sleep 2
+done
+adb shell content query --uri content://media/external/video/media --projection _display_name:_size:duration | grep "Screen recording"
+if [ $ok = 1 ]; then
+  f=$(adb shell ls /sdcard/Movies/UDM/ | grep "Screen recording" | head -1 | tr -d '\r')
+  adb pull "/sdcard/Movies/UDM/$f" /tmp/rec.mp4 >/dev/null 2>&1
+  python3 -c "d=open('/tmp/rec.mp4','rb').read(); import sys; print('mp4 bytes',len(d),'moov' if b'moov' in d else 'NO moov'); sys.exit(0 if b'moov' in d and len(d)>20000 else 1)" \
+    && echo "OK screen recording saved as a playable MP4" || { echo "FAIL recording file broken"; fail=1; }
+else
+  echo "FAIL no screen recording saved"; fail=1; log
+fi
+
 echo "== log"
 log
 exit $fail

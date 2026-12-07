@@ -71,6 +71,7 @@ class BubbleService : Service() {
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         ServiceCompat.startForeground(this, NOTE_ID, note(), type)
         sync()
+        scope.launch { Recording.since.collectLatest { bubble?.setRecording(it != null) } }
         scope.launch {
             Jobs.all.collectLatest { list ->
                 val active = list.filter { it.status == Status.RUNNING || it.status == Status.QUEUED }
@@ -176,6 +177,8 @@ class BubbleService : Service() {
     }
 
     private fun openPanel() {
+        // While recording, the bubble is the Stop button.
+        if (Recording.since.value != null) { Recording.stop(this); return }
         // Apps allowed to draw over other apps may open a screen from the background.
         startActivity(PanelActivity.fromClipboard(this))
     }
@@ -247,6 +250,9 @@ private class BubbleView(ctx: Context) : View(ctx) {
     private val oval = RectF()
 
     fun setProgress(p: Float, n: Int) { progress = p; count = n; invalidate() }
+    private var recording = false
+    fun setRecording(r: Boolean) { recording = r; invalidate() }
+    private val stopSquare = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     fun pressed(p: Boolean) { down = p; alpha = if (p) 0.8f else 1f; invalidate() }
 
     override fun performClick(): Boolean { super.performClick(); return true }
@@ -255,6 +261,14 @@ private class BubbleView(ctx: Context) : View(ctx) {
         val w = width.toFloat(); val h = height.toFloat()
         val r = minOf(w, h) / 2f - 3 * resources.displayMetrics.density
         c.drawCircle(w / 2, h / 2 + 2, r, shadow)
+        if (recording) {
+            bg.color = Color.parseColor("#E5484D")
+            c.drawCircle(w / 2, h / 2, r, bg)
+            val q = r * 0.32f
+            c.drawRoundRect(w / 2 - q, h / 2 - q, w / 2 + q, h / 2 + q, q / 3, q / 3, stopSquare)
+            return
+        }
+        bg.color = Color.parseColor("#2F7DF6")
         c.drawCircle(w / 2, h / 2, r, bg)
         val inset = r * 0.45f
         icon?.setBounds((w / 2 - inset).toInt(), (h / 2 - inset).toInt(), (w / 2 + inset).toInt(), (h / 2 + inset).toInt())
