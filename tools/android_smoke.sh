@@ -111,6 +111,7 @@ st=$(adb shell run-as $PKG cat files/jobs.json | python3 -c "import json,sys;pri
 echo "busy server job: $st"
 case "$st" in *DONE*) echo "OK finished despite 'too many requests'";; *) echo "FAIL busy server"; fail=1;; esac
 adb logcat -d -s UDM:I | grep "server busy" | tail -3
+adb logcat -d -s UDM:I | grep "server busy" | tail -1 | grep -q "up to 2 connections" && echo "OK settled on the 2 connections the server allows" || echo "CHECK connection count"
 kill $SRV 2>/dev/null
 
 echo "== 5. Built-in browser finds the video on a page"

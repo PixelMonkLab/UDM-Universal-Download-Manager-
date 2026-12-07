@@ -173,11 +173,12 @@ class FileDownloader(
                         throw IOException("Connection closed early")
                     } catch (e: Busy) {
                         busyTries++
-                        // keep as many connections as the server is serving right now (at least 1)
+                        if (busyTries > 40) { synchronized(errors) { errors += IOException("HTTP Error 429: the server is too busy") }; stopped = true; return@thread }
+                        release(); Thread.sleep(e.waitMs)
+                        // after the wait: keep as many connections as the server is actually serving (at least 1)
                         synchronized(lock) { maxConn = maxOf(1, minOf(maxConn, streaming.get())) }
                         android.util.Log.i("UDM", "server busy: now up to $maxConn connections")
-                        if (busyTries > 40) { synchronized(errors) { errors += IOException("HTTP Error 429: the server is too busy") }; stopped = true; return@thread }
-                        release(); Thread.sleep(e.waitMs); acquire()
+                        acquire()
                     } catch (e: LinkExpired) {
                         synchronized(errors) { errors += e }; stopped = true; return@thread
                     } catch (e: IOException) {
