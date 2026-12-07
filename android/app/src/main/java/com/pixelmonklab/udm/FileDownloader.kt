@@ -34,6 +34,8 @@ class FileDownloader(
     private val lock = Object()
     private var active = 0
     @Volatile private var maxConn = 8
+    /** connections that are receiving data right now */
+    private val streaming = java.util.concurrent.atomic.AtomicInteger(0)
 
     private fun acquire() = synchronized(lock) {
         while (active >= maxConn && !stopped) lock.wait(500)
@@ -149,7 +151,8 @@ class FileDownloader(
                         if (rc == 403 || rc == 410 || rc == 401) throw LinkExpired("HTTP Error $rc: the download address expired")
                         if (rc !in 200..299) throw IOException("HTTP Error $rc")
                         if (ranges && rc != 206) throw IOException("The server stopped allowing resume")
-                        RandomAccessFile(out, "rw").use { f ->
+                        streaming.incrementAndGet()
+                        try { RandomAccessFile(out, "rw").use { f ->
                             f.seek(from)
                             c.inputStream.use { inp ->
                                 val buf = ByteArray(64 * 1024)
@@ -163,14 +166,15 @@ class FileDownloader(
                                     doneAll.addAndGet(r.toLong())
                                 }
                             }
-                        }
+                        } } finally { streaming.decrementAndGet() }
                         c.disconnect()
                         if (stopped) return@thread
                         if (p.end < 0 || p.start + p.done > p.end) return@thread
                         throw IOException("Connection closed early")
                     } catch (e: Busy) {
                         busyTries++
-                        synchronized(lock) { maxConn = maxOf(1, minOf(maxConn, active) - 1) }
+                        // keep as many connections as the server is serving right now (at least 1)
+                        synchronized(lock) { maxConn = maxOf(1, minOf(maxConn, streaming.get())) }
                         android.util.Log.i("UDM", "server busy: now up to $maxConn connections")
                         if (busyTries > 40) { synchronized(errors) { errors += IOException("HTTP Error 429: the server is too busy") }; stopped = true; return@thread }
                         release(); Thread.sleep(e.waitMs); acquire()

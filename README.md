@@ -11,6 +11,8 @@
   <a href="https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/releases/latest/download/UDM-Mac-AppleSilicon.zip"><img src="https://img.shields.io/badge/Download%20for-Mac%20(Apple%20Silicon)-111111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac with Apple Silicon (M1 and newer)" height="44"></a>
   &nbsp;
   <a href="https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/releases/latest/download/UDM-Mac-Intel.zip"><img src="https://img.shields.io/badge/Download%20for-Mac%20(Intel)-555555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac with Intel processor" height="44"></a>
+  &nbsp;
+  <a href="https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/releases/latest/download/UDM-Android-arm64.apk"><img src="https://img.shields.io/badge/Download%20for-Android-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download for Android" height="44"></a>
 </p>
 <p align="center">
   <a href="https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/releases/latest/download/UDM-addon-chrome-manual.zip"><img src="https://img.shields.io/badge/Browser%20add--on-Chrome%20·%20Edge%20·%20Brave-1A8CFF?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Add-on for Chrome, Edge, Brave" height="36"></a>
@@ -34,8 +36,10 @@ No Python needed. Closing the window keeps downloads going in the tray / menu ba
 <p align="center"><img src="store/screenshot-1-download-manager.png" width="820" alt="Download manager"></p>
 <p align="center"><img src="store/screenshot-2-button-and-side-panel.png" width="820" alt="Download button and side panel"></p>
 
+**Android:** download **UDM-Android-arm64.apk** on your phone and open it (allow "Install unknown apps" when asked). Turn on the **Floating bubble**, then copy a video link in any app and tap the bubble. See **HOW TO USE - Android.txt**.
+
 ---
-**Step-by-step guides:** see **HOW TO USE - Windows.txt** and **HOW TO USE - Mac.txt**.
+**Step-by-step guides:** see **HOW TO USE - Windows.txt**, **HOW TO USE - Mac.txt** and **HOW TO USE - Android.txt**.
 
 ## Parts
 | Part | What it is |
@@ -44,6 +48,7 @@ No Python needed. Closing the window keeps downloads going in the tray / menu ba
 | `udm_update.py` | Automatic updates from GitHub releases |
 | `app.py`, `downloader.py` | The download engine (also serves the add-on and the phone at http://127.0.0.1:5757) |
 | `ui.html`, `manager.html`, `mobile.html` | Browser version (run with Python) and the phone page |
+| `android/` | The Android app (Kotlin, Jetpack Compose; yt-dlp + FFmpeg on the phone), built and tested by `.github/workflows/android.yml` |
 | `extension-chrome/`, `extension-firefox/` | The browser add-on (Download button, side panel, takes over browser downloads) |
 | `tools/build_native.py`, `UDM-desktop.spec`, `build-windows-exe.bat`, `.github/workflows/` | Build the desktop app: UDM's code is compiled to machine code (Nuitka), then packed (PyInstaller) |
 | `start-windows.bat`, `Start UDM.command`, `start-mac-linux.sh` | Run the browser version with Python (also for Linux) |

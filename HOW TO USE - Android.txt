@@ -1,0 +1,65 @@
+UDM - UNIVERSAL DOWNLOAD MANAGER FOR ANDROID
+=============================================
+
+INSTALL
+  1. On your phone, open the GitHub release page and tap  UDM-Android-arm64.apk
+     (older 32-bit phones: UDM-Android-arm32.apk - if arm64 says "not compatible", use this one).
+  2. Open the downloaded file. Android asks to allow "Install unknown apps" for your browser
+     or Files app: allow it, go back, tap Install.
+     (UDM isn't in the Google Play Store: Google doesn't allow apps that download from YouTube.)
+  3. Open UDM. Allow notifications (you see download progress there).
+
+DOWNLOAD A VIDEO FROM ANY APP - 4 WAYS
+  A) Floating bubble (like a screen recorder's bubble)
+     - In UDM turn on "Floating bubble". Allow "Display over other apps" for UDM, then go back.
+     - A round blue UDM bubble now stays on top of every app. Drag it anywhere.
+     - In Instagram / YouTube / TikTok / Facebook / X / any app: tap Share -> Copy link.
+     - Tap the bubble: the "Download with UDM" panel opens over the app with the video's
+       name, length and quality list. Pick a quality -> Download. You never leave the app.
+     - While downloading, a ring around the bubble shows the progress.
+     - To close the bubble: drag it onto the X at the bottom of the screen.
+  B) Share -> UDM
+     - In any app tap Share and choose "Download with UDM". Same panel, same quality list.
+  C) Quick Settings tile
+     - Pull down the notification shade -> edit (pencil) -> drag "UDM download" up.
+     - Copy a link anywhere, pull down, tap "UDM download".
+  D) UDM's browser
+     - In UDM tap "Browser". Every download you start there goes to UDM.
+     - When a page has a video, a blue "Download this video" button appears.
+     - Long-press a link: "Find video at this link" or "Download this file with UDM".
+
+VIDEOS THAT NEED AN ACCOUNT (Instagram stories, private posts, Facebook, X ...)
+  If UDM says the site wants you to be logged in: tap "Log in". UDM's browser opens -
+  log in to the site there once. From then on UDM uses that login for downloads.
+  Your login stays on your phone.
+
+DOWNLOADS FROM FIREFOX FOR ANDROID
+  1. In UDM turn on "Catch Firefox downloads".
+  2. Tap "Get the add-on in Firefox" and add the UDM add-on.
+  3. Downloads you start in Firefox now go to UDM. (Chrome on Android doesn't allow add-ons:
+     there, long-press a link -> Share -> UDM, or copy the link and tap the bubble.)
+
+FILES (zip, pdf, apk, music, any file)
+  - Paste a link in UDM, use "Open with UDM", or download in UDM's browser.
+  - UDM uses several connections at once. Pause / resume any time - also after closing
+    the app or restarting the phone.
+  - The notification shows progress with Pause and Cancel buttons.
+
+WHERE ARE MY FILES?
+  - Videos: Gallery / Photos -> "UDM" album (folder Movies/UDM)
+  - Music:  Music/UDM
+  - Other files: Files app -> Downloads -> UDM
+
+UPDATES
+  - UDM checks GitHub for new versions. When one is ready, a green "Update" banner shows:
+    tap Update. The first time, allow UDM to install apps, then tap Update again.
+    After the update UDM shows what's new.
+  - The video engine (yt-dlp) updates itself every week so sites keep working.
+    Menu (three dots) -> "Update video engine" does it right away.
+
+WHAT ISN'T POSSIBLE
+  - Netflix, Prime Video, Disney+ and other protected (DRM) videos can't be downloaded.
+  - iPhone: Apple doesn't allow apps like this. On an iPhone use the phone page of
+    desktop UDM (scan the QR code in UDM on your computer).
+
+Only download content you own or have permission to save.

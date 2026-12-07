@@ -1,6 +1,15 @@
 ## UDM – Universal **Download** Manager · v1.1.3 Beta
 
 ### 🆕 What's new in 1.1.3
+- 📱 **NEW: UDM for Android** – a real phone app with the same download engine as desktop UDM (no computer needed):
+  - **Floating UDM bubble over every app**, like a screen recorder's bubble. Copy a video's link in Instagram, YouTube, TikTok, Facebook, X or any app, tap the bubble, and the **"Download with UDM" panel** opens right over the app with the video's name, length and **quality list** (1080p · 720p · Audio MP3 …).
+  - **Share → UDM** from any app, **"Open with UDM"** for file links, and a **Quick Settings tile** ("UDM download").
+  - **UDM's own browser**: every download you start there goes to UDM, a **Download this video** button appears when a page has a video, and sites you log in to (Instagram, Facebook…) can be downloaded from.
+  - **Firefox for Android**: turn on *Catch Firefox downloads* in the app and install the UDM add-on in Firefox – its downloads go to UDM.
+  - **Download manager like IDM:** several connections per file, pause / resume (also after closing the app or restarting the phone), progress in the notification with Pause / Cancel, slows down by itself when a server allows fewer connections.
+  - Videos are saved to the **Gallery (Movies/UDM)**, music to **Music/UDM**, everything else to **Download/UDM**.
+  - **Updates itself** from GitHub and shows what's new; the video engine (yt-dlp) updates itself every week so sites keep working.
+- Firefox add-on: on **Firefox for Android** it now catches downloads and sends them to the UDM phone app.
 - **"Download this video" on every website, like IDM:** when a video plays (or you point at it), a **Download this video** button appears on the video. Click it to see the **qualities** you can download – e.g. 1080p · 5.6 Mbps, 720p · 2.8 Mbps – plus **Audio only (MP3)** and **Trim / more options**. Works with streamed videos, normal video files and videos inside embedded players. The file is saved under the video's name.
 - Turn it on or off in the add-on: Settings → *Show "Download this video" on videos on every website*. (YouTube, Instagram and Pinterest keep their own Download button.)
 - Updated the add-on's help texts for the UDM desktop app.
@@ -40,6 +49,8 @@
 | **Mac with Apple Silicon** (M1, M2, M3, M4…) | **UDM-Mac-AppleSilicon.zip** | Unzip → drag **UDM** to Applications → right-click it → **Open** (first time only). |
 | **Mac with Intel** | **UDM-Mac-Intel.zip** | Same as above. |
 | **Linux** (or any computer with Python) | **UDM-Linux.zip** | Unzip → run `bash start-mac-linux.sh` (browser version). |
+| **Android phone** (most phones) | **UDM-Android-arm64.apk** | Open it on the phone → allow "Install unknown apps" for your browser/Files → **Install**. |
+| Android phone (older, 32-bit) | **UDM-Android-arm32.apk** | Same. If arm64 says "app not compatible", use this one. |
 | Browser add-on (Chrome, Edge, Brave, Opera) | **UDM-addon-chrome-manual.zip** | Easiest: in UDM click **🧩 Browser add-on** |
 | Browser add-on (Firefox) | **UDM-addon-firefox.zip** | In UDM click **🧩 Browser add-on** |
 
@@ -50,7 +61,8 @@ _Store packages (`UDM-addon-edge.zip`, `UDM-addon-chrome-store.zip`) are for pub
 - 🖥 **Desktop app:** native window, tray / menu bar, pauses on quit and continues on the next start.
 - 🗂 **Download manager like IDM:** any file, several connections at once, pause and resume (even after a restart), queue, speed limit, categories.
 - 🧩 **Browser add-on:** a Download button on the page, docks in the side panel, notifications, takes over browser downloads.
-- 📱 **Phone:** scan a QR code and download on your phone through your computer (same Wi-Fi).
+- 📱 **Android app:** floating bubble over every app, Share → UDM, own browser, quality panel, background downloads.
+- 📲 **Phone page:** scan a QR code and download on any phone (also iPhone) through your computer (same Wi-Fi).
 
 **Windows:** the first time, Windows may say "Windows protected your PC". Click **More info → Run anyway**.
 **Mac:** the first time, right-click UDM → **Open**. If macOS says it can't verify UDM, click **Done** (not Move to Trash) and see HOW TO USE - Mac.txt.
