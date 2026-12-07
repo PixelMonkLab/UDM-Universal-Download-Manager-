@@ -15,6 +15,7 @@ m["background"] = {"scripts": ["common.js", "background.js"]}
 m.pop("version_name", None)                      # Firefox doesn't support it
 m.pop("side_panel", None)                        # Firefox uses sidebar_action instead
 m["permissions"] = [p for p in m["permissions"] if p != "sidePanel"]
+m["permissions"].append("webRequestBlocking")    # Firefox for Android: catch downloads (it has no downloads API)
 m["sidebar_action"] = {"default_panel": "popup.html?panel=1", "default_title": "UDM",
                        "default_icon": {"16": "icons/16.png", "32": "icons/32.png"}, "open_at_install": False}
 m["browser_specific_settings"] = {"gecko": {"id": "udm@local.app", "strict_min_version": "140.0",

@@ -477,6 +477,43 @@ if (api.downloads && api.downloads.onDeterminingFilename) {
     const name = (item.filename || "").split(/[\\/]/).pop() || decodeURIComponent((item.url || "").split("?")[0].split("/").pop() || "");
     handleBrowserDownload(item, name).catch(() => {});
   });
+} else if (api.webRequest && api.webRequest.onHeadersReceived && /Android/i.test(navigator.userAgent)) {
+  // Firefox for Android has no downloads API: recognise a download by its answer from the website
+  // ("save as file", or a file type a browser can't show) and hand it to the UDM phone app instead.
+  const FILE_TYPES = /^(application\/(octet-stream|zip|x-zip-compressed|x-7z-compressed|x-rar-compressed|vnd\.rar|pdf|vnd\.android\.package-archive|x-msdownload|x-msi|x-iso9660-image|x-apple-diskimage|gzip|x-gzip|x-tar|x-bzip2|epub\+zip|vnd\.openxmlformats[^ ;]*|msword|vnd\.ms-[^ ;]*)|audio\/[^ ;]+)$/i;
+  const nameFrom = (cd, url) => {
+    const star = /filename\*\s*=\s*[^']*''([^;]+)/i.exec(cd || "");
+    if (star) { try { return decodeURIComponent(star[1].trim().replace(/"/g, "")); } catch (e) {} }
+    const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(cd || "");
+    if (plain) return plain[1].trim();
+    try { return decodeURIComponent(url.split("?")[0].split("/").pop() || ""); } catch (e) { return ""; }
+  };
+  api.webRequest.onHeadersReceived.addListener(async (d) => {
+    if (d.method !== "GET" || d.statusCode < 200 || d.statusCode >= 300 || d.url.startsWith(VG.BASE)) return {};
+    if (!/^https?:/i.test(d.url) || handedOver.has(d.url)) return {};
+    const h = {};
+    for (const x of d.responseHeaders || []) h[x.name.toLowerCase()] = x.value || "";
+    const cd = h["content-disposition"] || "";
+    const ct = (h["content-type"] || "").split(";")[0].trim();
+    if (!/^\s*attachment/i.test(cd) && !FILE_TYPES.test(ct)) return {};
+    const name = nameFrom(cd, d.url);
+    const s = await VG.getSettings();
+    const why = decide(s, name, ct, d.url);
+    if (why) { if (s.catch_downloads) logTakeover({ name: name || d.url, taken: false, why }); return {}; }
+    appCheckedAt = 0;
+    if (!(await appIsOnline())) {
+      logTakeover({ name, taken: false, why: "the UDM app isn't running" });
+      return {};                                     // Firefox downloads it itself
+    }
+    try {
+      await fetchFile(d.url, { referer: d.originUrl || d.documentUrl || "", filename: name || "" }, "catch");
+      logTakeover({ name, taken: true });
+      notifyBasic("vg-caught-" + Date.now(), "⬇️ Downloading in UDM", name || d.url);
+      return { cancel: true };
+    } catch (e) {
+      return {};
+    }
+  }, { urls: ["<all_urls>"], types: ["main_frame", "sub_frame"] }, ["blocking", "responseHeaders"]);
 }
 
 // ---------- messages from content scripts and popup ----------
