@@ -118,7 +118,7 @@ class DownloadService : Service() {
 
     @Synchronized
     private fun pump() {
-        val queued = Jobs.all.value.filter { it.status == Status.QUEUED && it.id !in running }.sortedBy { it.created }
+        val queued = Jobs.all.value.filter { it.status == Status.QUEUED && !running.containsKey(it.id) }.sortedBy { it.created }
         for (job in queued) {
             if (running.size >= MAX_PARALLEL) break
             running[job.id] = scope.launch { run(job.id) }
@@ -176,7 +176,7 @@ class DownloadService : Service() {
         pausing.add(id)
         Jobs.edit(id) { it.copy(status = Status.PAUSED, speed = "") }
         Engine.stop(id)
-        if (id !in running) pausing.remove(id)
+        if (!running.containsKey(id)) pausing.remove(id)
     }
 
     private fun cancel(id: String) {
@@ -184,7 +184,7 @@ class DownloadService : Service() {
         Engine.stop(id)
         Jobs.remove(id)
         workDir(this, id).deleteRecursively()
-        if (id !in running) pausing.remove(id)
+        if (!running.containsKey(id)) pausing.remove(id)
     }
 
     private fun finishIfIdle() {
