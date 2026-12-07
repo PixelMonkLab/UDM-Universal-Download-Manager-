@@ -13,6 +13,8 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 class LinkExpired(msg: String) : IOException(msg)
+/** The server says "too many connections / busy" (429, 503): wait and use fewer connections. */
+class Busy(val waitMs: Long) : IOException("server busy")
 class Stopped : IOException("stopped")
 
 /**
@@ -26,7 +28,23 @@ class FileDownloader(
     private val onProgress: (done: Long, total: Long, bytesPerSec: Long) -> Unit,
 ) {
     @Volatile private var stopped = false
-    fun stop() { stopped = true }
+    fun stop() { stopped = true; synchronized(lock) { lock.notifyAll() } }
+
+    // How many connections may be open at once. Lowered automatically when the server says it's too many.
+    private val lock = Object()
+    private var active = 0
+    @Volatile private var maxConn = 8
+
+    private fun acquire() = synchronized(lock) {
+        while (active >= maxConn && !stopped) lock.wait(500)
+        active++
+    }
+
+    private fun release() = synchronized(lock) { active--; lock.notifyAll() }
+
+    private fun busyWait(c: HttpURLConnection, tries: Int): Long =
+        c.getHeaderField("Retry-After")?.trim()?.toLongOrNull()?.let { it * 1000 }?.coerceIn(1000, 60_000)
+            ?: (2000L * tries).coerceAtMost(30_000)
 
     private class Part(val start: Long, val end: Long, var done: Long)
 
@@ -50,10 +68,18 @@ class FileDownloader(
         var state = runCatching { JSONObject(stateFile.readText()) }.getOrNull()
         var probe = open(job.url, 0)
         var code = -1
-        for (attempt in 1..4) {
-            try { code = probe.responseCode; break } catch (e: IOException) {
+        for (attempt in 1..8) {
+            try {
+                code = probe.responseCode
+                if ((code == 429 || code == 503) && attempt < 8) {
+                    val w = busyWait(probe, attempt); probe.disconnect()
+                    if (stopped) throw Stopped()
+                    Thread.sleep(w); probe = open(job.url, 0); continue
+                }
+                break
+            } catch (e: IOException) {
                 probe.disconnect()
-                if (stopped || attempt == 4) throw e
+                if (e is Stopped || stopped || attempt >= 4) throw e
                 Thread.sleep(1500L * attempt)
                 probe = open(job.url, 0)
             }
@@ -107,14 +133,19 @@ class FileDownloader(
         }
         save()
 
+        maxConn = parts.size
         val threads = parts.filter { it.end < 0 || it.start + it.done <= it.end }.map { p ->
             thread(name = "udm-part") {
                 var attempt = 0
+                var busyTries = 0
                 while (!stopped) {
+                    acquire()
                     try {
+                        if (stopped) return@thread
                         val from = p.start + p.done
                         val c = open(job.url, if (ranges) from else null, if (ranges && p.end >= 0) p.end else null)
                         val rc = c.responseCode
+                        if (rc == 429 || rc == 503) { val w = busyWait(c, busyTries + 1); c.disconnect(); throw Busy(w) }
                         if (rc == 403 || rc == 410 || rc == 401) throw LinkExpired("HTTP Error $rc: the download address expired")
                         if (rc !in 200..299) throw IOException("HTTP Error $rc")
                         if (ranges && rc != 206) throw IOException("The server stopped allowing resume")
@@ -137,6 +168,12 @@ class FileDownloader(
                         if (stopped) return@thread
                         if (p.end < 0 || p.start + p.done > p.end) return@thread
                         throw IOException("Connection closed early")
+                    } catch (e: Busy) {
+                        busyTries++
+                        synchronized(lock) { maxConn = maxOf(1, minOf(maxConn, active) - 1) }
+                        android.util.Log.i("UDM", "server busy: now up to $maxConn connections")
+                        if (busyTries > 40) { synchronized(errors) { errors += IOException("HTTP Error 429: the server is too busy") }; stopped = true; return@thread }
+                        release(); Thread.sleep(e.waitMs); acquire()
                     } catch (e: LinkExpired) {
                         synchronized(errors) { errors += e }; stopped = true; return@thread
                     } catch (e: IOException) {
@@ -146,6 +183,8 @@ class FileDownloader(
                         attempt++
                         if (attempt > 6) { synchronized(errors) { errors += e }; stopped = true; return@thread }
                         Thread.sleep(1000L * attempt)
+                    } finally {
+                        release()
                     }
                 }
             }
