@@ -1,0 +1,35 @@
+package com.pixelmonklab.udm
+
+import android.app.Application
+import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class UdmApp : Application() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    override fun onCreate() {
+        super.onCreate()
+        Notify.channels(this)
+        Jobs.load(this)
+        // Unpacking yt-dlp/Python/FFmpeg takes a moment the first time; do it right away in the background.
+        scope.launch(Dispatchers.IO) {
+            runCatching { Engine.init(this@UdmApp) }.onFailure { Log.e("UDM", "engine init failed", it) }
+        }
+    }
+}
+
+object Prefs {
+    private fun p(ctx: Context) = ctx.getSharedPreferences("udm", Context.MODE_PRIVATE)
+    fun bubble(ctx: Context) = p(ctx).getBoolean("bubble", false)
+    fun setBubble(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("bubble", on).apply()
+    fun bubblePos(ctx: Context): Pair<Int, Int> = p(ctx).getInt("bx", -1) to p(ctx).getInt("by", 400)
+    fun setBubblePos(ctx: Context, x: Int, y: Int) = p(ctx).edit().putInt("bx", x).putInt("by", y).apply()
+    fun lastChoice(ctx: Context) = p(ctx).getString("choice", "Best") ?: "Best"
+    fun setLastChoice(ctx: Context, label: String) = p(ctx).edit().putString("choice", label).apply()
+    fun askedNotifications(ctx: Context) = p(ctx).getBoolean("asked_notes", false)
+    fun setAskedNotifications(ctx: Context) = p(ctx).edit().putBoolean("asked_notes", true).apply()
+}

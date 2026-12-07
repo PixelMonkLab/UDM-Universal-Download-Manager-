@@ -1,0 +1,346 @@
+package com.pixelmonklab.udm
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import coil.compose.AsyncImage
+import kotlinx.coroutines.Job as CJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+sealed interface PanelState {
+    data object NeedLink : PanelState
+    data class Loading(val url: String) : PanelState
+    data class Ready(val info: MediaInfo) : PanelState
+    data class Failed(val url: String, val message: String) : PanelState
+    data class Added(val title: String) : PanelState
+}
+
+/**
+ * The "Download this video" panel. It slides up over whatever app you're in
+ * (Instagram, YouTube, a browser...) and shows the video's name, length and quality list.
+ */
+class PanelActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_FROM = "from"
+        const val FROM_CLIPBOARD = "clipboard"
+        const val EXTRA_URL = "udm_url"
+        const val EXTRA_AUTO = "udm_auto"
+
+        fun fromClipboard(ctx: Context) = Intent(ctx, PanelActivity::class.java)
+            .putExtra(EXTRA_FROM, FROM_CLIPBOARD)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+        fun forUrl(ctx: Context, url: String) = Intent(ctx, PanelActivity::class.java)
+            .putExtra(EXTRA_URL, url)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+
+    private var state by mutableStateOf<PanelState>(PanelState.NeedLink)
+    private var waitingForClipboard = false
+    private var autoDownload = false
+    private var probeJob: CJob? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { UdmTheme { Panel() } }
+        handle(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(i: Intent) {
+        autoDownload = BuildConfig.DEBUG && i.getBooleanExtra(EXTRA_AUTO, false)
+        val url = findUrl(i.getStringExtra(EXTRA_URL))
+            ?: (if (i.action == Intent.ACTION_VIEW) i.dataString else null)
+            ?: findUrl(i.getStringExtra(Intent.EXTRA_TEXT))
+            ?: findUrl(i.getStringExtra(Intent.EXTRA_SUBJECT))
+        when {
+            url != null -> start(url)
+            i.getStringExtra(EXTRA_FROM) == FROM_CLIPBOARD -> {
+                // Android only lets the app that's in front read the clipboard, so wait until our panel has focus.
+                waitingForClipboard = true
+                state = PanelState.Loading("")
+                if (hasWindowFocus()) readClipboard()
+            }
+            else -> state = PanelState.NeedLink
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && waitingForClipboard) readClipboard()
+    }
+
+    private fun readClipboard() {
+        waitingForClipboard = false
+        val cm = getSystemService(ClipboardManager::class.java)
+        val clip = cm.primaryClip
+        val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this) else null
+        val url = findUrl(text)
+        if (url != null) start(url) else state = PanelState.NeedLink
+    }
+
+    private fun start(url: String) {
+        probeJob?.cancel()
+        state = PanelState.Loading(url)
+        probeJob = lifecycleScope.launch {
+            state = try {
+                val info = Engine.probe(this@PanelActivity, url)
+                if (info.choices.isEmpty()) PanelState.Failed(url, "No downloadable video was found on this page.")
+                else PanelState.Ready(info)
+            } catch (e: Throwable) {
+                PanelState.Failed(url, friendly(e))
+            }
+            if (autoDownload) (state as? PanelState.Ready)?.let { download(it.info, it.info.choices.last { c -> c.audio == null }) }
+        }
+    }
+
+    private fun friendly(e: Throwable): String {
+        val raw = e.message.orEmpty()
+        val line = raw.lines().lastOrNull { it.contains("ERROR") }?.substringAfter("ERROR:")?.trim() ?: raw.lines().firstOrNull().orEmpty()
+        return when {
+            raw.contains("Unsupported URL", true) -> "This link isn't a video UDM can download. Open the video itself and copy its link."
+            raw.contains("login", true) || raw.contains("cookies", true) -> "This video needs you to be logged in. ($line)"
+            raw.contains("Unable to resolve host", true) || raw.contains("network", true) -> "No internet connection."
+            line.isNotBlank() -> line.take(220)
+            else -> "Couldn't read this link."
+        }
+    }
+
+    private fun download(info: MediaInfo, c: Choice) {
+        Prefs.setLastChoice(this, c.label)
+        DownloadService.enqueue(this, Job(
+            url = info.url, title = info.title, thumbnail = info.thumbnail,
+            choiceLabel = c.label, format = c.format, audio = c.audio, sizeBytes = c.sizeBytes,
+        ))
+        state = PanelState.Added(info.title)
+        lifecycleScope.launch { delay(1100); finish() }
+    }
+
+    @Composable
+    private fun Panel() {
+        Box(
+            Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { finish() },
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().clickable(remember { MutableInteractionSource() }, null) {}.testTag("panel"),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+            ) {
+                Column(Modifier.navigationBarsPadding().padding(20.dp)) {
+                    Box(Modifier.align(Alignment.CenterHorizontally).width(40.dp).height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.outline))
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(UdmBlue), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Download, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text("Download with UDM", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    AnimatedContent(targetState = state, label = "panel") { s ->
+                        when (s) {
+                            is PanelState.NeedLink -> NeedLink()
+                            is PanelState.Loading -> Loading(s.url)
+                            is PanelState.Failed -> Failed(s)
+                            is PanelState.Ready -> Ready(s.info)
+                            is PanelState.Added -> Added(s.title)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun NeedLink() {
+        var text by remember { mutableStateOf("") }
+        Column {
+            Text("Copy a video's link (Share → Copy link) in any app, then tap the UDM bubble. Or paste it here:",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = text, onValueChange = { text = it }, singleLine = true,
+                placeholder = { Text("https://…") }, modifier = Modifier.fillMaxWidth().testTag("link"),
+                trailingIcon = {
+                    Icon(Icons.Filled.ContentPaste, "Paste", Modifier.clickable {
+                        val clip = getSystemService(ClipboardManager::class.java).primaryClip
+                        if (clip != null && clip.itemCount > 0) text = clip.getItemAt(0).coerceToText(this@PanelActivity).toString()
+                    })
+                },
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = { findUrl(text)?.let { start(it) } }, enabled = findUrl(text) != null,
+                modifier = Modifier.fillMaxWidth()) { Text("Find video") }
+        }
+    }
+
+    @Composable
+    private fun Loading(url: String) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text("Getting video info…", fontWeight = FontWeight.Medium)
+                if (url.isNotEmpty()) Text(url, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+
+    @Composable
+    private fun Failed(s: PanelState.Failed) {
+        Column {
+            Row(verticalAlignment = Alignment.Top) {
+                Icon(Icons.Filled.ErrorOutline, null, tint = UdmRed)
+                Spacer(Modifier.width(10.dp))
+                Text(s.message, style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { state = PanelState.NeedLink }) { Text("Other link") }
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = { start(s.url) }) { Text("Try again") }
+            }
+        }
+    }
+
+    @Composable
+    private fun Added(title: String) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.CheckCircle, null, tint = UdmGreen, modifier = Modifier.size(30.dp))
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text("Downloading", fontWeight = FontWeight.SemiBold)
+                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+
+    @Composable
+    private fun Ready(info: MediaInfo) {
+        val remembered = Prefs.lastChoice(this)
+        var picked by remember(info) {
+            mutableStateOf(info.choices.firstOrNull { it.label == remembered } ?: info.choices.first())
+        }
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(112.dp).height(64.dp).clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)) {
+                    if (info.thumbnail != null) AsyncImage(info.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    if (info.durationSec > 0) Text(duration(info.durationSec), color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                            .background(Color(0xAA000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(info.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("title"))
+                    Text(listOfNotNull(info.site, info.uploader).joinToString(" · "), maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text("Quality", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+            LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                items(info.choices, key = { it.label }) { c ->
+                    val sel = c == picked
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, if (sel) UdmBlue else MaterialTheme.colorScheme.outline.copy(alpha = .5f), RoundedCornerShape(12.dp))
+                            .background(if (sel) UdmBlue.copy(alpha = .10f) else Color.Transparent)
+                            .clickable { picked = c }.padding(horizontal = 8.dp, vertical = 4.dp).testTag("choice_${c.label}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = sel, onClick = { picked = c })
+                        if (c.audio != null) { Icon(Icons.Filled.MusicNote, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)) }
+                        Column(Modifier.weight(1f)) {
+                            Text(c.label, fontWeight = FontWeight.SemiBold)
+                            Text(c.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        val size = bytes(c.sizeBytes)
+                        if (size.isNotEmpty()) Text("~$size", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    startActivity(Intent(this@PanelActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    finish()
+                }) { Text("Open UDM") }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = { download(info, picked) }, modifier = Modifier.testTag("download")) {
+                    Icon(Icons.Filled.Download, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Download")
+                }
+            }
+        }
+    }
+}

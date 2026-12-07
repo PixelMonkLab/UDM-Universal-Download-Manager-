@@ -1,0 +1,170 @@
+package com.pixelmonklab.udm
+
+import android.content.Context
+import android.util.Log
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** One entry of the quality list ("1080p", "Audio MP3"...). */
+data class Choice(
+    val label: String,
+    val detail: String,
+    /** yt-dlp -f selector */
+    val format: String,
+    /** "mp3" / "m4a" when this choice is audio only */
+    val audio: String? = null,
+    val sizeBytes: Long = 0,
+)
+
+data class MediaInfo(
+    val url: String,
+    val title: String,
+    val thumbnail: String?,
+    val durationSec: Long,
+    val uploader: String?,
+    val site: String?,
+    val choices: List<Choice>,
+    val isVideo: Boolean,
+)
+
+/** The same engine as desktop UDM: yt-dlp + FFmpeg, running on the phone. */
+object Engine {
+    private const val TAG = "UDM"
+    @Volatile private var ready = false
+
+    @Synchronized
+    fun init(ctx: Context) {
+        if (ready) return
+        val app = ctx.applicationContext
+        YoutubeDL.getInstance().init(app)
+        FFmpeg.getInstance().init(app)
+        ready = true
+        Log.i(TAG, "engine ready")
+    }
+
+    suspend fun probe(ctx: Context, url: String): MediaInfo = withContext(Dispatchers.IO) {
+        init(ctx)
+        val req = YoutubeDLRequest(url)
+        req.addOption("--dump-single-json")
+        req.addOption("--no-playlist")
+        req.addOption("--no-warnings")
+        val resp = YoutubeDL.getInstance().execute(req, null, null)
+        val json = JSONObject(resp.out.trim().lines().last { it.startsWith("{") })
+        parse(url, json)
+    }
+
+    internal fun parse(url: String, j: JSONObject): MediaInfo {
+        val formats = j.optJSONArray("formats") ?: JSONArray()
+        val duration = j.optDouble("duration", 0.0).toLong()
+        var bestAudioSize = 0L
+        var bestAudioAbr = 0.0
+        val heights = sortedMapOf<Int, Pair<Long, Double>>(compareByDescending { it })
+        for (i in 0 until formats.length()) {
+            val f = formats.getJSONObject(i)
+            val v = f.optString("vcodec", "none")
+            val a = f.optString("acodec", "none")
+            val size = f.optLong("filesize", 0).takeIf { it > 0 } ?: f.optLong("filesize_approx", 0)
+            val tbr = f.optDouble("tbr", 0.0).let { if (it.isNaN()) 0.0 else it }
+            if (v == "none" && a != "none") {
+                val abr = f.optDouble("abr", tbr).let { if (it.isNaN()) 0.0 else it }
+                if (abr >= bestAudioAbr) { bestAudioAbr = abr; bestAudioSize = size }
+                continue
+            }
+            val h = f.optInt("height", 0)
+            if (h <= 0 || v == "none") continue
+            val prev = heights[h]
+            if (prev == null || tbr > prev.second) heights[h] = size to tbr
+        }
+        val choices = mutableListOf<Choice>()
+        val isVideo = heights.isNotEmpty() || j.optString("vcodec", "") !in listOf("", "none")
+        if (heights.isNotEmpty()) {
+            for ((h, info) in heights) {
+                val (size, tbr) = info
+                val total = if (size > 0) size + bestAudioSize else (tbr * 1000 / 8 * duration).toLong()
+                val detail = buildString {
+                    append(quality(h))
+                    if (tbr > 0) append(" · ${tbr.toInt()} kbps")
+                    append(" · MP4")
+                }
+                choices += Choice("${h}p", detail, "bv*[height<=$h]+ba/b[height<=$h]", null, total)
+            }
+            choices.add(0, Choice("Best", "Highest quality available", "bv*+ba/b", null, choices.first().sizeBytes))
+        } else {
+            val size = j.optLong("filesize", 0).takeIf { it > 0 } ?: j.optLong("filesize_approx", 0)
+            val ext = j.optString("ext", "").uppercase()
+            choices += Choice("Original", if (ext.isNotEmpty()) "Original file · $ext" else "Original file", "best/b", null, size)
+        }
+        if (bestAudioSize > 0 || bestAudioAbr > 0 || heights.isNotEmpty()) {
+            choices += Choice("Audio MP3", "Music only · 192 kbps MP3", "ba/b", "mp3",
+                if (duration > 0) duration * 192_000 / 8 else 0)
+            choices += Choice("Audio M4A", "Music only · original quality", "ba[ext=m4a]/ba/b", "m4a", bestAudioSize)
+        }
+        return MediaInfo(
+            url = j.optString("webpage_url", url).ifEmpty { url },
+            title = j.optString("title", "").ifEmpty { j.optString("id", "Video") },
+            thumbnail = j.optString("thumbnail", "").ifEmpty { null },
+            durationSec = duration,
+            uploader = j.optString("uploader", "").ifEmpty { null },
+            site = j.optString("extractor_key", "").ifEmpty { null },
+            choices = choices,
+            isVideo = isVideo,
+        )
+    }
+
+    private fun quality(h: Int) = when {
+        h >= 2160 -> "4K"
+        h >= 1440 -> "2K"
+        h >= 1080 -> "Full HD"
+        h >= 720 -> "HD"
+        else -> "SD"
+    }
+
+    /**
+     * Downloads [job] into [dir] (its own folder, so a paused download continues from its .part file).
+     * Returns the finished file. Throws on failure; cancelled by [stop].
+     */
+    fun download(ctx: Context, job: Job, dir: File, onProgress: (Float, Long, String) -> Unit): File {
+        init(ctx)
+        dir.mkdirs()
+        val req = YoutubeDLRequest(job.url)
+        req.addOption("--no-playlist")
+        req.addOption("--newline")
+        req.addOption("--no-mtime")
+        req.addOption("--continue")
+        req.addOption("-N", "4")                 // several connections per file, like desktop UDM
+        req.addOption("-f", job.format)
+        req.addOption("-o", File(dir, "%(title).120B.%(ext)s").absolutePath)
+        if (job.audio != null) {
+            req.addOption("-x")
+            req.addOption("--audio-format", job.audio)
+            if (job.audio == "mp3") req.addOption("--audio-quality", "192K")
+        } else {
+            req.addOption("--merge-output-format", "mp4")
+        }
+        YoutubeDL.getInstance().execute(req, job.id) { p, eta, line -> onProgress(p, eta, line) }
+        val partial = Regex("""\.(part|ytdl|temp)$|\.f\d+\.\w+$|\.part-Frag\d+""")
+        return dir.listFiles()
+            ?.filter { it.isFile && !partial.containsMatchIn(it.name) }
+            ?.maxByOrNull { it.length() }
+            ?: error("Download finished but no file was found")
+    }
+
+    fun stop(id: String) {
+        runCatching { YoutubeDL.getInstance().destroyProcessById(id) }
+    }
+
+    suspend fun updateEngine(ctx: Context): String = withContext(Dispatchers.IO) {
+        init(ctx)
+        val status = YoutubeDL.getInstance().updateYoutubeDL(ctx.applicationContext, YoutubeDL.UpdateChannel.STABLE)
+        status?.name ?: "DONE"
+    }
+
+    fun engineVersion(ctx: Context): String =
+        runCatching { YoutubeDL.getInstance().version(ctx.applicationContext) ?: "" }.getOrDefault("")
+}

@@ -1,0 +1,285 @@
+package com.pixelmonklab.udm
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+
+class MainActivity : ComponentActivity() {
+    private var bubbleOn by mutableStateOf(false)
+    private var wantBubble = false
+
+    private val askNotes = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        bubbleOn = Prefs.bubble(this) && BubbleService.canDraw(this)
+        if (bubbleOn) BubbleService.start(this)
+        // Downloads that were running when the app was closed continue now.
+        if (Jobs.all.value.any { it.status == Status.QUEUED }) DownloadService.send(this, DownloadService.ACTION_KICK)
+        if (Build.VERSION.SDK_INT >= 33 && !Prefs.askedNotifications(this) &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            Prefs.setAskedNotifications(this)
+            askNotes.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("udm_bubble", false)) setBubble(true)
+        setContent { UdmTheme { Home() } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (wantBubble && BubbleService.canDraw(this)) { wantBubble = false; setBubble(true) }
+        bubbleOn = Prefs.bubble(this) && BubbleService.canDraw(this)
+    }
+
+    private fun setBubble(on: Boolean) {
+        if (on && !BubbleService.canDraw(this)) {
+            wantBubble = true
+            Toast.makeText(this, "Allow UDM to “Display over other apps”, then come back", Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            return
+        }
+        Prefs.setBubble(this, on)
+        bubbleOn = on
+        if (on) BubbleService.start(this) else BubbleService.stop(this)
+    }
+
+    private fun open(job: Job) {
+        val i = Notify.openFile(this, job) ?: return
+        try { startActivity(i) } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "No app can open this file", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun share(job: Job) {
+        val uri = job.contentUri ?: return
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(job.mime ?: "*/*")
+            .putExtra(Intent.EXTRA_STREAM, Uri.parse(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share"))
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun Home() {
+        val jobs by Jobs.all.collectAsState()
+        var filter by remember { mutableStateOf(0) }
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp))
+                                .background(Brush.linearGradient(listOf(UdmBlue, UdmViolet))), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Download, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("UDM", fontWeight = FontWeight.Bold)
+                                Text("Universal Download Manager", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    },
+                    actions = {
+                        if (jobs.any { it.status == Status.DONE }) TextButton(onClick = { Jobs.clearFinished() }) { Text("Clear finished") }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                )
+            },
+        ) { pad ->
+            val shown = when (filter) {
+                1 -> jobs.filter { it.status != Status.DONE }
+                2 -> jobs.filter { it.status == Status.DONE }
+                else -> jobs
+            }
+            LazyColumn(Modifier.fillMaxSize().padding(pad), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item { LinkCard() }
+                item { BubbleCard() }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        listOf("All", "Downloading", "Finished").forEachIndexed { i, t ->
+                            val n = when (i) { 1 -> jobs.count { it.status != Status.DONE }; 2 -> jobs.count { it.status == Status.DONE }; else -> jobs.size }
+                            FilterChip(selected = filter == i, onClick = { filter = i }, label = { Text("$t ($n)") })
+                        }
+                    }
+                }
+                if (shown.isEmpty()) item {
+                    Text(
+                        if (jobs.isEmpty()) "No downloads yet.\n\nIn any app: Share → UDM, or copy a link and tap the bubble."
+                        else "Nothing here.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 28.dp).fillMaxWidth(),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                items(shown, key = { it.id }) { JobCard(it) }
+            }
+        }
+    }
+
+    @Composable
+    private fun LinkCard() {
+        var text by remember { mutableStateOf("") }
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp)) {
+                Text("Download a video or file", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it }, singleLine = true,
+                    placeholder = { Text("Paste a link…") }, modifier = Modifier.fillMaxWidth().testTag("home_link"),
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            val clip = getSystemService(ClipboardManager::class.java).primaryClip
+                            if (clip != null && clip.itemCount > 0) text = clip.getItemAt(0).coerceToText(this@MainActivity).toString()
+                        }) { Icon(Icons.Filled.ContentPaste, "Paste") }
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = { findUrl(text)?.let { startActivity(PanelActivity.forUrl(this@MainActivity, it)); text = "" } },
+                    enabled = findUrl(text) != null, modifier = Modifier.fillMaxWidth(),
+                ) { Text("Find video") }
+            }
+        }
+    }
+
+    @Composable
+    private fun BubbleCard() {
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Row(Modifier.clickable { setBubble(!bubbleOn) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Floating bubble", fontWeight = FontWeight.SemiBold)
+                    Text("Stays over every app. Copy a video link anywhere, tap the bubble, pick a quality.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(10.dp))
+                Switch(checked = bubbleOn, onCheckedChange = { setBubble(it) }, modifier = Modifier.testTag("bubble_switch"))
+            }
+        }
+    }
+
+    @Composable
+    private fun JobCard(j: Job) {
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.clickable(enabled = j.status == Status.DONE) { open(j) }) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(width = 76.dp, height = 48.dp).clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                    if (j.thumbnail != null) AsyncImage(j.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Icon(if (j.audio != null) Icons.Filled.MusicNote else Icons.Filled.Download, null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(j.fileName ?: j.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(4.dp))
+                    val (label, color) = when (j.status) {
+                        Status.QUEUED -> "Waiting" to MaterialTheme.colorScheme.onSurfaceVariant
+                        Status.RUNNING -> listOfNotNull("${(j.progress * 100).toInt()}%", j.speed.ifEmpty { null }).joinToString(" · ") to UdmBlue
+                        Status.PAUSED -> "Paused · ${(j.progress * 100).toInt()}%" to UdmAmber
+                        Status.DONE -> listOf(j.choiceLabel, bytes(j.sizeBytes)).filter { it.isNotEmpty() }.joinToString(" · ") to UdmGreen
+                        Status.ERROR -> (j.error ?: "Failed") to UdmRed
+                    }
+                    Text(label, color = color, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (j.status == Status.RUNNING || j.status == Status.PAUSED || j.status == Status.QUEUED) {
+                        Spacer(Modifier.height(6.dp))
+                        if (j.status == Status.RUNNING && j.progress <= 0f) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(progress = { j.progress }, modifier = Modifier.fillMaxWidth(),
+                            color = if (j.status == Status.PAUSED) UdmAmber else UdmBlue)
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
+                when (j.status) {
+                    Status.RUNNING, Status.QUEUED -> {
+                        IconButton(onClick = { DownloadService.send(this@MainActivity, DownloadService.ACTION_PAUSE, j.id) }) { Icon(Icons.Filled.Pause, "Pause") }
+                        IconButton(onClick = { DownloadService.send(this@MainActivity, DownloadService.ACTION_CANCEL, j.id) }) { Icon(Icons.Filled.Close, "Cancel") }
+                    }
+                    Status.PAUSED -> {
+                        IconButton(onClick = { DownloadService.send(this@MainActivity, DownloadService.ACTION_RESUME, j.id) }) { Icon(Icons.Filled.PlayArrow, "Resume") }
+                        IconButton(onClick = { DownloadService.send(this@MainActivity, DownloadService.ACTION_CANCEL, j.id) }) { Icon(Icons.Filled.Close, "Cancel") }
+                    }
+                    Status.ERROR -> {
+                        IconButton(onClick = { DownloadService.send(this@MainActivity, DownloadService.ACTION_RESUME, j.id) }) { Icon(Icons.Filled.Refresh, "Retry") }
+                        IconButton(onClick = { DownloadService.send(this@MainActivity, DownloadService.ACTION_CANCEL, j.id) }) { Icon(Icons.Filled.Delete, "Remove") }
+                    }
+                    Status.DONE -> {
+                        IconButton(onClick = { open(j) }) { Icon(Icons.Filled.FolderOpen, "Open") }
+                        IconButton(onClick = { share(j) }) { Icon(Icons.Filled.Share, "Share") }
+                    }
+                }
+            }
+        }
+    }
+}
