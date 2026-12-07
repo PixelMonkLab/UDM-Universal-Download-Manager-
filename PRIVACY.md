@@ -27,7 +27,8 @@ If you switch on "Use on phone", phones on your Wi-Fi that have the secret QR li
 ## UDM for Android
 - Downloads are saved on your phone (Movies/UDM, Music/UDM, Download/UDM). Nothing is uploaded anywhere.
 - Logins you make in UDM's built-in browser stay on your phone. UDM uses them only to download from that same site.
-- "Display over other apps" is used only to show the floating UDM bubble. When you tap the bubble, UDM reads the link you copied, to find that video. UDM doesn't read the clipboard at any other time.
+- "Display over other apps" is used only to show the floating UDM bubble. When you tap the bubble, the "UDM download" tile or Paste, UDM reads the link you copied, to find that video. UDM doesn't read the clipboard at any other time.
+- "Record the screen" (for videos without a link) records only after you allow it in Android's own dialog, and only until you tap Stop. Recordings are saved on your phone. The microphone permission is how Android names permission to record the sound that is playing.
 - "Catch Firefox downloads" opens a connection that only apps on the same phone can reach (127.0.0.1:5757). It only accepts the UDM add-on.
 - Network connections: the websites you download from; GitHub, to check for UDM updates (every 6 hours) and for video-engine (yt-dlp) updates (once a week).
 
