@@ -20,7 +20,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
@@ -267,7 +266,7 @@ class BrowserActivity : ComponentActivity() {
             }
             Box(Modifier.weight(1f)) {
                 AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = found.isNotEmpty(),
                     enter = slideInVertically { it }, exit = slideOutVertically { it },
                     modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
