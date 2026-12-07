@@ -63,26 +63,36 @@ log | grep -i -E "error|exception" | head -20 || true
 echo "== 4. Big file: several connections, pause, resume"
 BIG="https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/1080/Big_Buck_Bunny_1080_10s_30MB.mp4"
 adb shell am start -n $PKG/.MainActivity --es udm_file "$BIG"
-sleep 4
-shot 06-file-running
-adb shell am start -n $PKG/.MainActivity --ez udm_pause_all true
-sleep 3
-shot 07-file-paused
-adb shell ls -la /sdcard/Android/data/$PKG/files/work/*/ 2>/dev/null | head
-adb shell am start -n $PKG/.MainActivity --ez udm_resume_all true
 ok=0
 for i in $(seq 1 60); do
   if adb shell content query --uri content://media/external/video/media --projection _display_name 2>/dev/null | grep -q "Big_Buck_Bunny_1080"; then ok=1; break; fi
   sleep 3
 done
-adb shell content query --uri content://media/external/video/media --projection _display_name:relative_path:_size
-if [ $ok = 1 ]; then echo "OK big file finished after pause/resume"; else echo "FAIL big file not finished"; fail=1; fi
 size=$(adb shell content query --uri content://media/external/video/media --projection _display_name:_size | grep Big_Buck | grep -o "_size=[0-9]*" | cut -d= -f2)
 echo "size=$size"
-[ "${size:-0}" -gt 30000000 ] && echo "OK size looks complete" || { echo "FAIL size wrong"; fail=1; }
-adb shell am start -n $PKG/.MainActivity
-sleep 2
-shot 08-list
+[ $ok = 1 ] && [ "${size:-0}" -gt 30000000 ] && echo "OK 30 MB file complete" || { echo "FAIL big file"; fail=1; }
+
+echo "== 4b. Pause and resume a 1 GB file"
+HUGE="https://ash-speed.hetzner.com/1GB.bin"
+adb shell am start -n $PKG/.MainActivity --es udm_file "$HUGE"
+sleep 6
+adb shell am start -n $PKG/.MainActivity --ez udm_pause_all true
+sleep 3
+shot 06-paused
+p1=$(adb shell cat /data/local/tmp/none 2>/dev/null; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml | grep -o 'Paused · [0-9]*%' | head -1)
+echo "after pause: $p1"
+sleep 5
+p1b=$(adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml | grep -o 'Paused · [0-9]*%' | head -1)
+[ -n "$p1" ] && [ "$p1" = "$p1b" ] && echo "OK stays paused at $p1" || { echo "FAIL not paused ($p1 / $p1b)"; fail=1; }
+adb shell am start -n $PKG/.MainActivity --ez udm_resume_all true
+sleep 8
+adb shell am start -n $PKG/.MainActivity --ez udm_pause_all true
+sleep 3
+shot 07-resumed-then-paused
+p2=$(adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml | grep -o 'Paused · [0-9]*%' | head -1)
+echo "after resume: $p2"
+n1=$(echo "$p1" | grep -o '[0-9]*'); n2=$(echo "$p2" | grep -o '[0-9]*')
+[ -n "$n2" ] && [ "${n2:-0}" -gt "${n1:-0}" ] && echo "OK resumed from $n1% to $n2%" || { echo "FAIL resume didn't continue"; fail=1; }
 
 echo "== 5. Built-in browser finds the video on a page"
 adb shell am start -n $PKG/.MainActivity --es udm_browser "https://www.w3schools.com/html/html5_video.asp"

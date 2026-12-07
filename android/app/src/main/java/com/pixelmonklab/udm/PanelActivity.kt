@@ -278,10 +278,20 @@ class PanelActivity : ComponentActivity() {
                 Text(s.message, style = MaterialTheme.typography.bodyMedium)
             }
             Spacer(Modifier.height(14.dp))
+            val needsLogin = s.message.contains("logged in")
+            if (needsLogin) {
+                Text("Log in to the site once in UDM's browser; UDM then uses that login for downloads.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(10.dp))
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = { state = PanelState.NeedLink }) { Text("Other link") }
                 Spacer(Modifier.width(8.dp))
-                Button(onClick = { start(s.url) }) { Text("Try again") }
+                if (needsLogin) {
+                    Button(onClick = { BrowserActivity.open(this@PanelActivity, s.url); finish() }) { Text("Log in") }
+                } else {
+                    Button(onClick = { start(s.url) }) { Text("Try again") }
+                }
             }
         }
     }
