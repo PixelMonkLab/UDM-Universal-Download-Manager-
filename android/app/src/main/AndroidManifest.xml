@@ -31,6 +31,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".BrowserActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- The "Download this video" panel. Opens over whatever app you are in:
              from Share -> UDM, from the floating bubble, or from the Quick Settings tile. -->
         <activity

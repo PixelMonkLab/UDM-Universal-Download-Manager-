@@ -48,9 +48,15 @@ object Engine {
         Log.i(TAG, "engine ready")
     }
 
-    suspend fun probe(ctx: Context, url: String): MediaInfo = withContext(Dispatchers.IO) {
+    private fun common(ctx: Context, req: YoutubeDLRequest, url: String, referer: String?) {
+        if (!referer.isNullOrBlank()) req.addOption("--referer", referer)
+        Cookies.fileFor(ctx, url, referer?.takeIf { it.startsWith("http") })?.let { req.addOption("--cookies", it.absolutePath) }
+    }
+
+    suspend fun probe(ctx: Context, url: String, referer: String? = null): MediaInfo = withContext(Dispatchers.IO) {
         init(ctx)
         val req = YoutubeDLRequest(url)
+        common(ctx, req, url, referer)
         req.addOption("--dump-single-json")
         req.addOption("--no-playlist")
         req.addOption("--no-warnings")
@@ -133,6 +139,7 @@ object Engine {
         init(ctx)
         dir.mkdirs()
         val req = YoutubeDLRequest(job.url)
+        common(ctx, req, job.url, job.referer)
         req.addOption("--no-playlist")
         req.addOption("--newline")
         req.addOption("--no-mtime")

@@ -86,6 +86,7 @@ class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val running = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
     private val pausing = ConcurrentHashMap.newKeySet<String>()
+    private val files = ConcurrentHashMap<String, FileDownloader>()
     private var wake: PowerManager.WakeLock? = null
     private var lastNote = 0L
 
@@ -132,7 +133,21 @@ class DownloadService : Service() {
         Jobs.edit(id) { it.copy(status = Status.RUNNING, error = null, speed = "Starting…") }
         val dir = workDir(this, id)
         try {
-            val file = Engine.download(this, job, dir) { p, eta, line ->
+            val file = if (job.kind == "file") {
+                val fd = FileDownloader(job, dir) { done, total, bps ->
+                    Jobs.edit(id, force = false) {
+                        it.copy(
+                            progress = if (total > 0) done.toFloat() / total else 0f,
+                            doneBytes = done, sizeBytes = if (total > 0) total else it.sizeBytes,
+                            speed = if (bps > 0) bytes(bps) + "/s" else it.speed,
+                            etaSec = if (bps > 0 && total > 0) (total - done) / bps else -1,
+                        )
+                    }
+                    updateNote()
+                }
+                files[id] = fd
+                try { fd.run() } finally { files.remove(id) }
+            } else Engine.download(this, job, dir) { p, eta, line ->
                 val speed = Regex("""at\s+(\S+/s)""").find(line)?.groupValues?.get(1)
                 Jobs.edit(id, force = false) {
                     it.copy(
@@ -147,11 +162,12 @@ class DownloadService : Service() {
                 updateNote()
             }
             Jobs.edit(id) { it.copy(speed = "Saving…") }
+            val size = file.length()
             val saved = Saver.publish(this, file)
             dir.deleteRecursively()
             Jobs.edit(id) {
                 it.copy(status = Status.DONE, progress = 1f, speed = "", etaSec = -1,
-                    fileName = saved.name, contentUri = saved.uri.toString(), mime = saved.mime)
+                    sizeBytes = size, fileName = saved.name, contentUri = saved.uri.toString(), mime = saved.mime)
             }
             Jobs.get(id)?.let { doneNote(it) }
         } catch (e: Throwable) {
@@ -159,9 +175,7 @@ class DownloadService : Service() {
                 Log.i(TAG, "stopped $id")
             } else {
                 Log.e(TAG, "download failed $id", e)
-                val msg = (e.message ?: e.javaClass.simpleName).lines()
-                    .lastOrNull { it.contains("ERROR") }?.substringAfter("ERROR:")?.trim()
-                    ?: e.message?.take(200) ?: "Download failed"
+                val msg = Errors.friendly(e.message ?: e.javaClass.simpleName)
                 Jobs.edit(id) { it.copy(status = Status.ERROR, error = msg, speed = "") }
                 errorNote(id, msg)
             }
@@ -175,12 +189,14 @@ class DownloadService : Service() {
     private fun pause(id: String) {
         pausing.add(id)
         Jobs.edit(id) { it.copy(status = Status.PAUSED, speed = "") }
+        files[id]?.stop()
         Engine.stop(id)
         if (!running.containsKey(id)) pausing.remove(id)
     }
 
     private fun cancel(id: String) {
         pausing.add(id)
+        files[id]?.stop()
         Engine.stop(id)
         Jobs.remove(id)
         workDir(this, id).deleteRecursively()

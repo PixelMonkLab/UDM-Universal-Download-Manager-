@@ -29,6 +29,12 @@ data class Job(
     val contentUri: String? = null,
     val mime: String? = null,
     val created: Long = System.currentTimeMillis(),
+    /** "video" = yt-dlp (sites, streams); "file" = UDM's own multi-connection file downloader */
+    val kind: String = "video",
+    val referer: String? = null,
+    val cookie: String? = null,
+    val userAgent: String? = null,
+    val doneBytes: Long = 0,
 ) {
     val active get() = status == Status.QUEUED || status == Status.RUNNING
 
@@ -38,6 +44,8 @@ data class Job(
         put("sizeBytes", sizeBytes); put("status", status.name); put("progress", progress.toDouble())
         put("error", error); put("fileName", fileName); put("contentUri", contentUri)
         put("mime", mime); put("created", created)
+        put("kind", kind); put("referer", referer); put("cookie", cookie); put("userAgent", userAgent)
+        put("doneBytes", doneBytes)
     }
 
     companion object {
@@ -50,6 +58,9 @@ data class Job(
             progress = o.optDouble("progress", 0.0).toFloat(), error = o.optStringOrNull("error"),
             fileName = o.optStringOrNull("fileName"), contentUri = o.optStringOrNull("contentUri"),
             mime = o.optStringOrNull("mime"), created = o.optLong("created"),
+            kind = o.optString("kind", "video"), referer = o.optStringOrNull("referer"),
+            cookie = o.optStringOrNull("cookie"), userAgent = o.optStringOrNull("userAgent"),
+            doneBytes = o.optLong("doneBytes"),
         )
     }
 }

@@ -60,6 +60,40 @@ sleep 45
 shot 05-panel-vimeo
 log | grep -i -E "error|exception" | head -20 || true
 
+echo "== 4. Big file: several connections, pause, resume"
+BIG="https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/1080/Big_Buck_Bunny_1080_10s_30MB.mp4"
+adb shell am start -n $PKG/.MainActivity --es udm_file "$BIG"
+sleep 4
+shot 06-file-running
+adb shell am start -n $PKG/.MainActivity --ez udm_pause_all true
+sleep 3
+shot 07-file-paused
+adb shell ls -la /sdcard/Android/data/$PKG/files/work/*/ 2>/dev/null | head
+adb shell am start -n $PKG/.MainActivity --ez udm_resume_all true
+ok=0
+for i in $(seq 1 60); do
+  if adb shell content query --uri content://media/external/video/media --projection _display_name 2>/dev/null | grep -q "Big_Buck_Bunny_1080"; then ok=1; break; fi
+  sleep 3
+done
+adb shell content query --uri content://media/external/video/media --projection _display_name:relative_path:_size
+if [ $ok = 1 ]; then echo "OK big file finished after pause/resume"; else echo "FAIL big file not finished"; fail=1; fi
+size=$(adb shell content query --uri content://media/external/video/media --projection _display_name:_size | grep Big_Buck | grep -o "_size=[0-9]*" | cut -d= -f2)
+echo "size=$size"
+[ "${size:-0}" -gt 30000000 ] && echo "OK size looks complete" || { echo "FAIL size wrong"; fail=1; }
+adb shell am start -n $PKG/.MainActivity
+sleep 2
+shot 08-list
+
+echo "== 5. Built-in browser finds the video on a page"
+adb shell am start -n $PKG/.MainActivity --es udm_browser "https://www.w3schools.com/html/html5_video.asp"
+sleep 20
+shot 09-browser
+if adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml | grep -q "Download this video"; then
+  echo "OK browser offers Download this video"
+else
+  echo "CHECK browser button not seen"
+fi
+
 echo "== log"
 log
 exit $fail

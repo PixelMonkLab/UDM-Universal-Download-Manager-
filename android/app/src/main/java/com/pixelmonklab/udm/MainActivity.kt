@@ -16,6 +16,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -51,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -94,8 +98,27 @@ class MainActivity : ComponentActivity() {
             Prefs.setAskedNotifications(this)
             askNotes.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (BuildConfig.DEBUG && intent.getBooleanExtra("udm_bubble", false)) setBubble(true)
+        debugHooks(intent)
         setContent { UdmTheme { Home() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        debugHooks(intent)
+    }
+
+    /** Test-only switches used by the automatic emulator test (debug builds only). */
+    private fun debugHooks(i: Intent) {
+        if (!BuildConfig.DEBUG) return
+        if (i.getBooleanExtra("udm_bubble", false)) setBubble(true)
+        i.getStringExtra("udm_browser")?.let { BrowserActivity.open(this, it) }
+        i.getStringExtra("udm_file")?.let { u ->
+            DownloadService.enqueue(this, Job(url = u, title = u.substringAfterLast('/'), choiceLabel = "File",
+                format = "", kind = "file", fileName = u.substringAfterLast('/').substringBefore('?')))
+        }
+        if (i.getBooleanExtra("udm_pause_all", false)) DownloadService.send(this, DownloadService.ACTION_PAUSE_ALL)
+        if (i.getBooleanExtra("udm_resume_all", false))
+            Jobs.all.value.filter { it.status == Status.PAUSED }.forEach { DownloadService.send(this, DownloadService.ACTION_RESUME, it.id) }
     }
 
     override fun onResume() {
@@ -146,7 +169,7 @@ class MainActivity : ComponentActivity() {
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text("UDM", fontWeight = FontWeight.Bold)
-                                Text("Universal Download Manager", style = MaterialTheme.typography.labelSmall,
+                                Text("Universal Download Manager", style = MaterialTheme.typography.labelSmall, maxLines = 1,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -168,8 +191,9 @@ class MainActivity : ComponentActivity() {
                 item { LinkCard() }
                 item { BubbleCard() }
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                        listOf("All", "Downloading", "Finished").forEachIndexed { i, t ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState())) {
+                        listOf("All", "Active", "Finished").forEachIndexed { i, t ->
                             val n = when (i) { 1 -> jobs.count { it.status != Status.DONE }; 2 -> jobs.count { it.status == Status.DONE }; else -> jobs.size }
                             FilterChip(selected = filter == i, onClick = { filter = i }, label = { Text("$t ($n)") })
                         }
@@ -194,6 +218,8 @@ class MainActivity : ComponentActivity() {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(14.dp)) {
                 Text("Download a video or file", fontWeight = FontWeight.SemiBold)
+                Text("Paste a link, or browse: every download in UDM's browser comes here.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = text, onValueChange = { text = it }, singleLine = true,
@@ -206,10 +232,19 @@ class MainActivity : ComponentActivity() {
                     },
                 )
                 Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = { findUrl(text)?.let { startActivity(PanelActivity.forUrl(this@MainActivity, it)); text = "" } },
-                    enabled = findUrl(text) != null, modifier = Modifier.fillMaxWidth(),
-                ) { Text("Find video") }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { BrowserActivity.open(this@MainActivity) }, modifier = Modifier.weight(1f).testTag("open_browser")) {
+                        Icon(Icons.Filled.Language, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Browser")
+                    }
+                    Button(
+                        onClick = {
+                            val u = findUrl(text)
+                            if (u != null) { startActivity(PanelActivity.forUrl(this@MainActivity, u)); text = "" }
+                            else if (text.isNotBlank()) { BrowserActivity.open(this@MainActivity, "https://www.google.com/search?q=" + Uri.encode(text)); text = "" }
+                        },
+                        enabled = text.isNotBlank(), modifier = Modifier.weight(1f),
+                    ) { Text(if (findUrl(text) != null || text.isBlank()) "Find video" else "Search") }
+                }
             }
         }
     }
@@ -247,7 +282,9 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(4.dp))
                     val (label, color) = when (j.status) {
                         Status.QUEUED -> "Waiting" to MaterialTheme.colorScheme.onSurfaceVariant
-                        Status.RUNNING -> listOfNotNull("${(j.progress * 100).toInt()}%", j.speed.ifEmpty { null }).joinToString(" · ") to UdmBlue
+                        Status.RUNNING -> listOfNotNull("${(j.progress * 100).toInt()}%",
+                            if (j.kind == "file" && j.sizeBytes > 0) "${bytes(j.doneBytes).ifEmpty { "0 B" }} of ${bytes(j.sizeBytes)}" else null,
+                            j.speed.ifEmpty { null }).joinToString(" · ") to UdmBlue
                         Status.PAUSED -> "Paused · ${(j.progress * 100).toInt()}%" to UdmAmber
                         Status.DONE -> listOf(j.choiceLabel, bytes(j.sizeBytes)).filter { it.isNotEmpty() }.joinToString(" · ") to UdmGreen
                         Status.ERROR -> (j.error ?: "Failed") to UdmRed

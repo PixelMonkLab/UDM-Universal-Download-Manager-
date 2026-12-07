@@ -80,6 +80,9 @@ class PanelActivity : ComponentActivity() {
         const val FROM_CLIPBOARD = "clipboard"
         const val EXTRA_URL = "udm_url"
         const val EXTRA_AUTO = "udm_auto"
+        const val EXTRA_REFERER = "udm_referer"
+        const val EXTRA_TITLE = "udm_title"
+        const val EXTRA_STREAMS = "udm_streams"
 
         fun fromClipboard(ctx: Context) = Intent(ctx, PanelActivity::class.java)
             .putExtra(EXTRA_FROM, FROM_CLIPBOARD)
@@ -94,6 +97,9 @@ class PanelActivity : ComponentActivity() {
     private var waitingForClipboard = false
     private var autoDownload = false
     private var probeJob: CJob? = null
+    private var referer: String? = null
+    private var pageTitle: String? = null
+    private var streams: List<String> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -109,6 +115,9 @@ class PanelActivity : ComponentActivity() {
 
     private fun handle(i: Intent) {
         autoDownload = BuildConfig.DEBUG && i.getBooleanExtra(EXTRA_AUTO, false)
+        referer = i.getStringExtra(EXTRA_REFERER)
+        pageTitle = i.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
+        streams = i.getStringArrayListExtra(EXTRA_STREAMS).orEmpty()
         val url = findUrl(i.getStringExtra(EXTRA_URL))
             ?: (if (i.action == Intent.ACTION_VIEW) i.dataString else null)
             ?: findUrl(i.getStringExtra(Intent.EXTRA_TEXT))
@@ -143,34 +152,44 @@ class PanelActivity : ComponentActivity() {
         probeJob?.cancel()
         state = PanelState.Loading(url)
         probeJob = lifecycleScope.launch {
-            state = try {
-                val info = Engine.probe(this@PanelActivity, url)
-                if (info.choices.isEmpty()) PanelState.Failed(url, "No downloadable video was found on this page.")
-                else PanelState.Ready(info)
-            } catch (e: Throwable) {
-                PanelState.Failed(url, friendly(e))
+            var firstError: Throwable? = null
+            var info: MediaInfo? = try {
+                Engine.probe(this@PanelActivity, url, referer)
+            } catch (e: Throwable) { firstError = e; null }
+            // The site itself isn't supported: use the video streams the browser saw on the page instead.
+            if (info == null || info.choices.isEmpty()) {
+                val ordered = streams.sortedBy { s ->
+                    when {
+                        s.contains(".m3u8", true) && s.contains("master", true) -> 0
+                        s.contains(".m3u8", true) || s.contains(".mpd", true) -> 1
+                        else -> 2
+                    }
+                }.take(4)
+                for (s in ordered) {
+                    val got = runCatching { Engine.probe(this@PanelActivity, s, referer ?: url) }.getOrNull()
+                    if (got != null && got.choices.isNotEmpty()) {
+                        info = got.copy(title = pageTitle ?: got.title, thumbnail = got.thumbnail)
+                        break
+                    }
+                }
+            }
+            state = when {
+                info != null && info.choices.isNotEmpty() -> PanelState.Ready(info)
+                firstError != null -> PanelState.Failed(url, friendly(firstError))
+                else -> PanelState.Failed(url, "No downloadable video was found on this page.")
             }
             if (autoDownload) (state as? PanelState.Ready)?.let { download(it.info, it.info.choices.last { c -> c.audio == null }) }
         }
     }
 
-    private fun friendly(e: Throwable): String {
-        val raw = e.message.orEmpty()
-        val line = raw.lines().lastOrNull { it.contains("ERROR") }?.substringAfter("ERROR:")?.trim() ?: raw.lines().firstOrNull().orEmpty()
-        return when {
-            raw.contains("Unsupported URL", true) -> "This link isn't a video UDM can download. Open the video itself and copy its link."
-            raw.contains("login", true) || raw.contains("cookies", true) -> "This video needs you to be logged in. ($line)"
-            raw.contains("Unable to resolve host", true) || raw.contains("network", true) -> "No internet connection."
-            line.isNotBlank() -> line.take(220)
-            else -> "Couldn't read this link."
-        }
-    }
+    private fun friendly(e: Throwable): String = Errors.friendly(e.message.orEmpty())
 
     private fun download(info: MediaInfo, c: Choice) {
         Prefs.setLastChoice(this, c.label)
         DownloadService.enqueue(this, Job(
             url = info.url, title = info.title, thumbnail = info.thumbnail,
             choiceLabel = c.label, format = c.format, audio = c.audio, sizeBytes = c.sizeBytes,
+            referer = referer?.takeIf { it != info.url },
         ))
         state = PanelState.Added(info.title)
         lifecycleScope.launch { delay(1100); finish() }
