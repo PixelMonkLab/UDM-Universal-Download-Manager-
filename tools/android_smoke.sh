@@ -72,27 +72,46 @@ size=$(adb shell content query --uri content://media/external/video/media --proj
 echo "size=$size"
 [ $ok = 1 ] && [ "${size:-0}" -gt 30000000 ] && echo "OK 30 MB file complete" || { echo "FAIL big file"; fail=1; }
 
-echo "== 4b. Pause and resume a 1 GB file"
-HUGE="https://proof.ovh.net/files/10Gb.dat"
-adb shell am start -n $PKG/.MainActivity --es udm_file "$HUGE"
+echo "== 4b. Pause, resume and check every byte (UDM's test server, 120 MB, sent slowly)"
+head -c 120000000 /dev/urandom > /tmp/big.bin
+want=$(sha256sum /tmp/big.bin | cut -d' ' -f1)
+python3 tools/test_file_server.py /tmp/big.bin &
+SRV=$!
+sleep 2
+done_bytes() { adb shell run-as $PKG cat files/jobs.json > /tmp/jobs.json; python3 -c "import json,sys;print(([j.get('doneBytes',0) for j in json.load(open('/tmp/jobs.json')) if j['url'].endswith(sys.argv[1])] or [0])[0])" "$1"; }
+adb shell am start -n $PKG/.MainActivity --es udm_file "http://10.0.2.2:8765/big.bin"
 sleep 6
-done_bytes() { adb shell run-as $PKG cat files/jobs.json > /tmp/jobs.json; python3 -c "import json;print(([j.get('doneBytes',0) for j in json.load(open('/tmp/jobs.json')) if 'ovh' in j['url']] or [0])[0])"; }
 adb shell am start -n $PKG/.MainActivity --ez udm_pause_all true
 sleep 3
 shot 06-paused
-b1=$(done_bytes); sleep 5; b1b=$(done_bytes)
+b1=$(done_bytes big.bin); sleep 5; b1b=$(done_bytes big.bin)
 echo "paused at $b1 bytes, 5 s later $b1b"
 [ "$b1" -gt 0 ] && [ "$b1" = "$b1b" ] && echo "OK stays paused" || { echo "FAIL not paused"; fail=1; }
 adb shell am start -n $PKG/.MainActivity --ez udm_resume_all true
-for i in $(seq 1 20); do sleep 3; [ "$(done_bytes)" -gt "$b1" ] && break; done
-sleep 3
-adb shell am start -n $PKG/.MainActivity --ez udm_pause_all true
-sleep 3
-shot 07-resumed-then-paused
-b2=$(done_bytes)
-echo "after resume: $b2 bytes"
-adb shell ls -la /sdcard/Android/data/$PKG/files/work/*/ 2>/dev/null | head
-[ "$b2" -gt "$b1" ] && echo "OK continued from $b1 to $b2 bytes" || { echo "FAIL resume didn't continue"; fail=1; }
+ok=0
+for i in $(seq 1 60); do
+  if adb shell ls /sdcard/Download/UDM/ 2>/dev/null | grep -q "^big.bin"; then ok=1; break; fi
+  sleep 3
+done
+got=$(adb shell sha256sum /sdcard/Download/UDM/big.bin 2>/dev/null | cut -d' ' -f1)
+echo "want $want"; echo "got  $got"
+[ $ok = 1 ] && [ "$got" = "$want" ] && echo "OK finished after pause/resume, every byte correct" || { echo "FAIL big.bin after resume"; fail=1; log; }
+
+echo "== 4c. A server that allows only 2 connections (answers 429): UDM slows down and still finishes"
+adb shell am start -n $PKG/.MainActivity --es udm_file "http://10.0.2.2:8765/busy.bin"
+ok=0
+for i in $(seq 1 80); do
+  if adb shell ls /sdcard/Download/UDM/ 2>/dev/null | grep -q "^busy.bin\|^big (1).bin\|^big.bin (1)\|big(1)"; then ok=1; break; fi
+  st=$(adb shell run-as $PKG cat files/jobs.json | python3 -c "import json,sys;print([j['status'] for j in json.load(sys.stdin) if j['url'].endswith('busy.bin')])")
+  case "$st" in *DONE*|*ERROR*) break;; esac
+  sleep 3
+done
+adb shell ls -la /sdcard/Download/UDM/
+st=$(adb shell run-as $PKG cat files/jobs.json | python3 -c "import json,sys;print([(j['status'],j.get('error')) for j in json.load(sys.stdin) if j['url'].endswith('busy.bin')])")
+echo "busy server job: $st"
+case "$st" in *DONE*) echo "OK finished despite 'too many requests'";; *) echo "FAIL busy server"; fail=1;; esac
+adb logcat -d -s UDM:I | grep "server busy" | tail -3
+kill $SRV 2>/dev/null
 
 echo "== 5. Built-in browser finds the video on a page"
 adb shell am start -n $PKG/.MainActivity --es udm_browser "https://www.w3schools.com/html/html5_video.asp"

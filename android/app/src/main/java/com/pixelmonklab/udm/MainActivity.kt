@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity() {
                 if (Updater.isNewer(r.version, BuildConfig.VERSION_NAME)) update = r
             }
         }
+        // Safe while downloading: the update waits until no download is using the engine.
         if (now - p.getLong("engine_updated", 0) > 7 * 24 * 3600_000L) lifecycleScope.launch {
             runCatching { Engine.updateEngine(this@MainActivity) }.onSuccess {
                 p.edit().putLong("engine_updated", now).apply()

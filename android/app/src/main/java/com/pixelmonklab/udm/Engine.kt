@@ -10,6 +10,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /** One entry of the quality list ("1080p", "Audio MP3"...). */
 data class Choice(
@@ -37,6 +39,8 @@ data class MediaInfo(
 object Engine {
     private const val TAG = "UDM"
     @Volatile private var ready = false
+    /** Downloads share the engine; an engine update replaces its files, so it waits until none is using it. */
+    private val lock = java.util.concurrent.locks.ReentrantReadWriteLock(true)
 
     @Synchronized
     fun init(ctx: Context) {
@@ -60,7 +64,7 @@ object Engine {
         req.addOption("--dump-single-json")
         req.addOption("--no-playlist")
         req.addOption("--no-warnings")
-        val resp = YoutubeDL.getInstance().execute(req, null, null)
+        val resp = lock.read { YoutubeDL.getInstance().execute(req, null, null) }
         val json = JSONObject(resp.out.trim().lines().last { it.startsWith("{") })
         parse(url, json)
     }
@@ -154,7 +158,7 @@ object Engine {
         } else {
             req.addOption("--merge-output-format", "mp4")
         }
-        YoutubeDL.getInstance().execute(req, job.id) { p, eta, line -> onProgress(p, eta, line) }
+        lock.read { YoutubeDL.getInstance().execute(req, job.id) { p, eta, line -> onProgress(p, eta, line) } }
         val partial = Regex("""\.(part|ytdl|temp)$|\.f\d+\.\w+$|\.part-Frag\d+""")
         return dir.listFiles()
             ?.filter { it.isFile && !partial.containsMatchIn(it.name) }
@@ -168,7 +172,7 @@ object Engine {
 
     suspend fun updateEngine(ctx: Context): String = withContext(Dispatchers.IO) {
         init(ctx)
-        val status = YoutubeDL.getInstance().updateYoutubeDL(ctx.applicationContext, YoutubeDL.UpdateChannel.STABLE)
+        val status = lock.write { YoutubeDL.getInstance().updateYoutubeDL(ctx.applicationContext, YoutubeDL.UpdateChannel.STABLE) }
         status?.name ?: "DONE"
     }
 

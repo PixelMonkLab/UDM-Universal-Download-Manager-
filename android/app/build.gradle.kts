@@ -30,6 +30,7 @@ android {
             val ks = System.getenv("UDM_KEYSTORE")
             if (ks != null && file(ks).exists()) {
                 storeFile = file(ks)
+                storeType = "pkcs12"
                 storePassword = System.getenv("UDM_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("UDM_KEY_ALIAS")
                 keyPassword = System.getenv("UDM_KEY_PASSWORD")
