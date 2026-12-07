@@ -36,6 +36,7 @@ class FileDownloader(
     @Volatile private var maxConn = 8
     /** connections that are receiving data right now */
     private val streaming = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile private var lastBusy = 0L
 
     private fun acquire() = synchronized(lock) {
         while (active >= maxConn && !stopped) lock.wait(500)
@@ -173,6 +174,7 @@ class FileDownloader(
                         throw IOException("Connection closed early")
                     } catch (e: Busy) {
                         busyTries++
+                        lastBusy = System.currentTimeMillis()
                         if (busyTries > 40) { synchronized(errors) { errors += IOException("HTTP Error 429: the server is too busy") }; stopped = true; return@thread }
                         release(); Thread.sleep(e.waitMs)
                         // after the wait: keep as many connections as the server is actually serving (at least 1)
@@ -199,6 +201,11 @@ class FileDownloader(
         while (threads.any { it.isAlive }) {
             Thread.sleep(500)
             val now = System.currentTimeMillis()
+            // the server was busy earlier but has been fine for 10 s: try one more connection again
+            if (lastBusy > 0 && now - lastBusy > 10_000 && maxConn < parts.size) synchronized(lock) {
+                maxConn++; lastBusy = now; lock.notifyAll()
+                android.util.Log.i("UDM", "server ok again: up to $maxConn connections")
+            }
             if (now - lastT >= 1000) {
                 val b = doneAll.get()
                 speed = ((b - lastBytes) * 1000 / (now - lastT)).let { if (speed == 0L) it else (speed * 2 + it) / 3 }
