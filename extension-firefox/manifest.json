@@ -33,7 +33,8 @@
     "webRequest",
     "downloads",
     "cookies",
-    "scripting"
+    "scripting",
+    "webRequestBlocking"
   ],
   "host_permissions": [
     "http://127.0.0.1:5757/*",

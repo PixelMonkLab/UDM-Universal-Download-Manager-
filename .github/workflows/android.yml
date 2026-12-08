@@ -1,0 +1,85 @@
+name: Android app
+
+on:
+  push:
+    branches: [main, android-app]
+    paths: ["android/**", ".github/workflows/android.yml", "tools/android_smoke.sh"]
+  workflow_dispatch:
+  workflow_call:          # used by "Build UDM apps" to attach the APKs to releases
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Release signing key (secret UDM_ANDROID_KEYSTORE)
+        env:
+          KS: ${{ secrets.UDM_ANDROID_KEYSTORE }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/udm.jks"
+            echo "UDM_KEYSTORE=$RUNNER_TEMP/udm.jks" >> "$GITHUB_ENV"
+            echo "SIGNED=1" >> "$GITHUB_ENV"
+          else
+            echo "No signing key secret: APKs are for testing only (not attached to releases)."
+          fi
+
+      - name: Build APKs
+        working-directory: android
+        env:
+          UDM_KEYSTORE_PASSWORD: ${{ secrets.UDM_ANDROID_KEYSTORE_PASSWORD }}
+          UDM_KEY_ALIAS: udm
+          UDM_KEY_PASSWORD: ${{ secrets.UDM_ANDROID_KEYSTORE_PASSWORD }}
+        run: gradle --no-daemon assembleDebug assembleRelease
+
+      - name: Name the APKs
+        run: |
+          mkdir -p dist
+          cd android/app/build/outputs/apk/release
+          ls -la
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            f=$(ls app-$abi-release*.apk | head -1)
+            case $abi in arm64-v8a) n=arm64;; armeabi-v7a) n=arm32;; x86_64) n=x86_64;; esac
+            # only APKs signed with UDM's own key go into releases (so updates install over older versions)
+            if [ "${SIGNED:-}" = 1 ]; then out="UDM-Android-$n.apk"; else out="TEST-ONLY-UDM-Android-$n.apk"; fi
+            cp "$f" "$GITHUB_WORKSPACE/dist/$out"
+          done
+          ls -la "$GITHUB_WORKSPACE/dist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UDM-Android-apks
+          path: dist/*.apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Test on an Android 14 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash tools/android_smoke.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-test-screenshots
+          path: shots/
