@@ -10,4 +10,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -q -U yt-dlp && python tools/probe_lists.py
+      - run: pip install -q -U yt-dlp && python tools/probe_lists.py https://www.pinterest.com/wholefoods/who-wants-dinner/ https://www.pinterest.com/wholefoods/edible-celebrations/ "https://www.youtube.com/playlist?list=PLBB231211A4F62143" "https://www.youtube.com/watch?v=Iu4ja4yVgzs&list=PLBB231211A4F62143"
