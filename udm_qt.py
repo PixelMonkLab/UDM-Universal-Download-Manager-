@@ -1235,8 +1235,11 @@ class AboutDialog(QDialog):
         t = QLabel(f"<h2>UDM</h2><p>Universal <b>Download</b> Manager</p><p>Version {core.VERSION_LABEL}<br>"
                    f"Download engine {p.get('engine', '?')}</p>"
                    f"<p><a href='https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-'>Website &amp; updates</a> · "
-                   f"<a href='https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/blob/main/PRIVACY.md'>Privacy</a></p>"
-                   "<p style='color:gray'>Only download content you own or have permission to save.</p>")
+                   f"<a href='https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/blob/main/PRIVACY.md'>Privacy</a> · "
+                   f"<a href='https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/blob/main/TERMS.md'>Terms of use</a> · "
+                   f"<a href='https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/blob/main/LICENSE'>License (GPL-3.0)</a></p>"
+                   "<p style='color:gray'>Only download content you own or have permission to save.<br>"
+                   "UDM comes with absolutely no warranty. You are responsible for how you use it.</p>")
         t.setOpenExternalLinks(True)
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(t)
@@ -2025,6 +2028,49 @@ def start_server():
     return srv
 
 
+TERMS_VERSION = 1
+TERMS_TEXT = (
+    "<h3>Before you start</h3>"
+    "<p>UDM is a free, open-source tool. <b>You</b> decide what you download with it, and <b>you are responsible</b> "
+    "for following the law where you live and the rules of the websites you use.</p>"
+    "<ul>"
+    "<li>Only download content you <b>own</b>, that is <b>free to download</b> (public domain, Creative Commons, "
+    "the site offers it for download), or that you have the <b>owner's permission</b> to save.</li>"
+    "<li>Do not use UDM to share, sell or re-upload other people's work, and do not use it on DRM-protected content "
+    "(UDM does not and will not break copy protection).</li>"
+    "<li>Many websites' terms forbid downloading. Downloading can be illegal in your country even for personal use.</li>"
+    "<li>UDM comes with <b>absolutely no warranty</b>. The developers are not responsible for how you use it.</li>"
+    "</ul>"
+    "<p>Details: <a href='https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/blob/main/TERMS.md'>Terms of use</a> · "
+    "<a href='https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/blob/main/PRIVACY.md'>Privacy policy</a> "
+    "(UDM collects nothing) · "
+    "<a href='https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/blob/main/LICENSE'>License</a></p>")
+
+
+def ask_terms(win) -> None:
+    """First start: the user agrees to use UDM lawfully (shown once per terms version; not modal for the app)."""
+    if core.get_settings().get("terms_accepted") == TERMS_VERSION or os.environ.get("UDM_TERMS_ACCEPTED") == "1":
+        return
+    box = QMessageBox(win)
+    box.setWindowTitle("UDM – Terms of use")
+    box.setTextFormat(Qt.TextFormat.RichText)
+    box.setText(TERMS_TEXT)
+    box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+    agree = box.addButton("I agree", QMessageBox.ButtonRole.AcceptRole)
+    box.addButton("Quit UDM", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(agree)
+
+    def done(_r):
+        if box.clickedButton() is agree:
+            s = core.get_settings()
+            s["terms_accepted"] = TERMS_VERSION
+            core.save_json(core.SETTINGS_FILE, s)
+        else:
+            win.quit_app()
+    box.finished.connect(done)
+    box.open()
+
+
 def main(qapp: QApplication | None = None, splash=None):
     global BRIDGE, TRAY
     args = sys.argv[1:]
@@ -2080,6 +2126,8 @@ def main(qapp: QApplication | None = None, splash=None):
     if not ("--minimized" in args and TRAY is not None):
         win.show()
     if not selftest:
+        if "--minimized" not in args:
+            QTimer.singleShot(400, lambda: ask_terms(win))
         QTimer.singleShot(1500, win.after_update)          # "What's new" right after an update
         QTimer.singleShot(8000, win.auto_check_updates)    # look for a newer version (once a day)
         if TRAY is not None:

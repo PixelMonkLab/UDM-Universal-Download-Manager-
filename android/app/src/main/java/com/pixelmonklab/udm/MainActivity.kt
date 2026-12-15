@@ -118,6 +118,8 @@ class MainActivity : ComponentActivity() {
             askNotes.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         debugHooks(intent)
+        termsOk = Prefs.termsAccepted(this) || (BuildConfig.DEBUG && intent.getBooleanExtra("udm_test", false))
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("udm_test", false)) Prefs.acceptTerms(this)
         whatsNew = Updater.takeWhatsNew(this)
         autoChecks()
         setContent { UdmTheme { Home(); Dialogs() } }
@@ -175,8 +177,17 @@ class MainActivity : ComponentActivity() {
         getSharedPreferences("udm", MODE_PRIVATE).edit().putLong("engine_updated", System.currentTimeMillis()).apply()
     }
 
+    private var termsOk by mutableStateOf(true)
+
     @Composable
     private fun Dialogs() {
+        if (!termsOk) AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Before you start") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { TermsText() } },
+            confirmButton = { Button(onClick = { Prefs.acceptTerms(this); termsOk = true }, modifier = Modifier.testTag("agree")) { Text("I agree") } },
+            dismissButton = { TextButton(onClick = { finishAffinity() }) { Text("Quit") } },
+        )
         whatsNew?.let { (v, notes) ->
             AlertDialog(onDismissRequest = { whatsNew = null },
                 title = { Text("What's new in UDM $v") },
@@ -210,7 +221,11 @@ class MainActivity : ComponentActivity() {
         }
         if (showAbout) AlertDialog(onDismissRequest = { showAbout = false },
             title = { Text("UDM ${BuildConfig.VERSION_NAME}") },
-            text = { Text("Universal Download Manager for Android.\nVideo engine: yt-dlp ${Engine.engineVersion(this)} with FFmpeg.\n\nDownloads stay on your phone. Nothing is sent anywhere else.") },
+            text = { Column {
+                Text("Universal Download Manager for Android.\nVideo engine: yt-dlp ${Engine.engineVersion(this@MainActivity)} with FFmpeg.\n\nDownloads stay on your phone. Nothing is sent anywhere else. Free and open source (GPL-3.0), with absolutely no warranty.")
+                Spacer(Modifier.height(10.dp))
+                TermsText()
+            } },
             confirmButton = { TextButton(onClick = { showAbout = false }) { Text("OK") } })
     }
 

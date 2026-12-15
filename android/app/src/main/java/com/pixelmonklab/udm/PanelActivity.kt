@@ -103,6 +103,7 @@ class PanelActivity : ComponentActivity() {
     }
 
     private var state by mutableStateOf<PanelState>(PanelState.NeedLink)
+    private var terms by mutableStateOf(true)
     private var waitingForClipboard = false
     private var autoDownload = false
     private var probeJob: CJob? = null
@@ -112,14 +113,15 @@ class PanelActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        terms = Prefs.termsAccepted(this)
         setContent { UdmTheme { Panel() } }
-        handle(intent)
+        if (terms) handle(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handle(intent)
+        if (terms) handle(intent)
     }
 
     private fun handle(i: Intent) {
@@ -242,6 +244,16 @@ class PanelActivity : ComponentActivity() {
                         Text("Download with UDM", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     }
                     Spacer(Modifier.height(16.dp))
+                    if (!terms) {
+                        TermsText()
+                        Spacer(Modifier.height(12.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { finish() }) { Text("Quit") }
+                            Spacer(Modifier.width(8.dp))
+                            Button(onClick = { Prefs.acceptTerms(this@PanelActivity); terms = true; handle(intent) }) { Text("I agree") }
+                        }
+                        return@Column
+                    }
                     AnimatedContent(targetState = state, label = "panel") { s ->
                         when (s) {
                             is PanelState.NeedLink -> NeedLink()

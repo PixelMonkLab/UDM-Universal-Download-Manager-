@@ -66,7 +66,8 @@ UDM is a download manager for your browser and computer.
 The add-on works together with the free UDM app on your computer, which does the downloading. Download it from https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/releases/latest
 
 Privacy: UDM collects nothing. The add-on only talks to the UDM app on your own computer.
-Only download content you own or have permission to save.
+Only download content you own or have permission to save. UDM does not break DRM or other copy protection.
+Terms of use: https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/blob/main/TERMS.md
 
 **Category:** Productivity (Edge/Chrome) · Download Management (Firefox)
 **Language:** English
