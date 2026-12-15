@@ -52,19 +52,22 @@ object Engine {
         Log.i(TAG, "engine ready")
     }
 
-    private fun common(ctx: Context, req: YoutubeDLRequest, url: String, referer: String?) {
+    /** Adds referer and (only for sites you logged in to) a cookies file; returns that file so it can be deleted. */
+    private fun common(ctx: Context, req: YoutubeDLRequest, url: String, referer: String?): File? {
         if (!referer.isNullOrBlank()) req.addOption("--referer", referer)
-        Cookies.fileFor(ctx, url, referer?.takeIf { it.startsWith("http") })?.let { req.addOption("--cookies", it.absolutePath) }
+        val c = Cookies.fileFor(ctx, url, referer?.takeIf { it.startsWith("http") })
+        c?.let { req.addOption("--cookies", it.absolutePath) }
+        return c
     }
 
     suspend fun probe(ctx: Context, url: String, referer: String? = null): MediaInfo = withContext(Dispatchers.IO) {
         init(ctx)
         val req = YoutubeDLRequest(url)
-        common(ctx, req, url, referer)
+        val cookieFile = common(ctx, req, url, referer)
         req.addOption("--dump-single-json")
         req.addOption("--no-playlist")
         req.addOption("--no-warnings")
-        val resp = lock.read { YoutubeDL.getInstance().execute(req, null, null) }
+        val resp = try { lock.read { YoutubeDL.getInstance().execute(req, null, null) } } finally { cookieFile?.delete() }
         val json = JSONObject(resp.out.trim().lines().last { it.startsWith("{") })
         parse(url, json)
     }
@@ -143,7 +146,7 @@ object Engine {
         init(ctx)
         dir.mkdirs()
         val req = YoutubeDLRequest(job.url)
-        common(ctx, req, job.url, job.referer)
+        val cookieFile = common(ctx, req, job.url, job.referer)
         req.addOption("--no-playlist")
         req.addOption("--newline")
         req.addOption("--no-mtime")
@@ -158,7 +161,9 @@ object Engine {
         } else {
             req.addOption("--merge-output-format", "mp4")
         }
-        lock.read { YoutubeDL.getInstance().execute(req, job.id) { p, eta, line -> onProgress(p, eta, line) } }
+        try {
+            lock.read { YoutubeDL.getInstance().execute(req, job.id) { p, eta, line -> onProgress(p, eta, line) } }
+        } finally { cookieFile?.delete() }
         val partial = Regex("""\.(part|ytdl|temp)$|\.f\d+\.\w+$|\.part-Frag\d+""")
         return dir.listFiles()
             ?.filter { it.isFile && !partial.containsMatchIn(it.name) }

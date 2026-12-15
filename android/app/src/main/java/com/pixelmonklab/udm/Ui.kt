@@ -1,6 +1,20 @@
 package com.pixelmonklab.udm
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -52,3 +66,30 @@ private val URL_RE = Regex("""https?://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
 /** Finds the first web link in shared or copied text ("Check this out https://..."). */
 fun findUrl(text: CharSequence?): String? =
     text?.let { URL_RE.find(it)?.value?.trimEnd('.', ',', ')', ']', '!', '?') }
+
+const val REPO_FILES = "https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/blob/main/"
+
+/** The short "use UDM lawfully" agreement shown on first start (full text: TERMS.md). */
+@Composable
+fun TermsText() {
+    val uri = LocalUriHandler.current
+    Column {
+        Text("UDM is a free, open-source tool. You decide what you download with it, and you are responsible " +
+            "for following the law where you live and the rules of the websites you use.")
+        Spacer(Modifier.height(8.dp))
+        listOf(
+            "Only download content you own, that is free to download (public domain, Creative Commons, offered for download), or that you have the owner's permission to save.",
+            "Don't share, sell or re-upload other people's work. Don't use UDM on DRM-protected content: UDM does not and will not break copy protection.",
+            "Many websites' terms forbid downloading, and it can be illegal in your country even for personal use.",
+            "UDM comes with absolutely no warranty. The developers are not responsible for how you use it.",
+        ).forEach { Text("•  $it", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 4.dp)) }
+        Spacer(Modifier.height(6.dp))
+        Row {
+            listOf("Terms of use" to "TERMS.md", "Privacy" to "PRIVACY.md", "License" to "LICENSE").forEach { (t, f) ->
+                Text(buildAnnotatedString { withStyle(SpanStyle(color = UdmBlue, fontWeight = FontWeight.SemiBold)) { append(t) } },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(end = 14.dp).clickable { uri.openUri(REPO_FILES + f) })
+            }
+        }
+    }
+}

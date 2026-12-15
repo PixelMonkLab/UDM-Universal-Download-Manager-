@@ -28,6 +28,9 @@ object Prefs {
     fun setBubble(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("bubble", on).apply()
     fun bubblePos(ctx: Context): Pair<Int, Int> = p(ctx).getInt("bx", -1) to p(ctx).getInt("by", 400)
     fun setBubblePos(ctx: Context, x: Int, y: Int) = p(ctx).edit().putInt("bx", x).putInt("by", y).apply()
+    const val TERMS_VERSION = 1
+    fun termsAccepted(ctx: Context) = p(ctx).getInt("terms", 0) >= TERMS_VERSION
+    fun acceptTerms(ctx: Context) = p(ctx).edit().putInt("terms", TERMS_VERSION).apply()
     fun firefox(ctx: Context) = p(ctx).getBoolean("firefox", false)
     fun setFirefox(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("firefox", on).apply()
     fun lastChoice(ctx: Context) = p(ctx).getString("choice", "Best") ?: "Best"

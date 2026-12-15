@@ -41,7 +41,7 @@ object Cookies {
             }
         }
         if (lines.isEmpty()) return null
-        val f = File(ctx.cacheDir, "cookies-${bases.joinToString("+") { it.second }.hashCode()}.txt")
+        val f = File.createTempFile("cookies-", ".txt", ctx.cacheDir)   // own file per download, deleted afterwards
         f.writeText("# Netscape HTTP Cookie File\n" + lines.joinToString("\n") + "\n")
         return f
     }

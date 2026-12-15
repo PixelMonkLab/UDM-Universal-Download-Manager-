@@ -21,7 +21,7 @@ L = "http://127.0.0.1:5757"
 REPO = "https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-"
 SMALL = REPO + "/releases/download/v1.0.0-beta/UDM-addon-firefox.zip"
 BIG = REPO + "/releases/download/v1.0.0-beta/UDM-Windows.zip"
-VIDEO = "https://www.youtube.com/watch?v=jNQXAC9IVRw"     # "Me at the zoo", 19 seconds
+VIDEO = "https://www.youtube.com/watch?v=aqz-KE-bpKQ"     # Big Buck Bunny (Blender Foundation, CC BY 3.0)
 EXE = sys.argv[1]
 fails: list[str] = []
 
@@ -187,7 +187,7 @@ def main():
           f"{j.get('status')} {j.get('filename')} {j.get('size')} bytes {j.get('error') or ''}")
 
     # 2. YouTube video (warning only: YouTube often blocks build machines)
-    v = call("/api/download", {"url": VIDEO, "mode": "video", "quality": "360", "source": "app"}).get("job_id")
+    v = call("/api/download", {"url": VIDEO, "mode": "video", "quality": "360", "start": "0:00", "end": "0:15", "source": "app"}).get("job_id")
     jv = wait(v, secs=180) if v else {}
     print(("PASS " if jv.get("status") == "done" else "WARN ") + "YouTube video:", jv.get("status"),
           jv.get("filename"), (jv.get("error") or "")[:300], flush=True)

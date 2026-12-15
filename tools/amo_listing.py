@@ -42,7 +42,8 @@ DESCRIPTION = f"""UDM is a free download manager for your browser and computer.
 {REPO_URL}/releases/latest
 
 Privacy: UDM collects nothing. The add-on only talks to the UDM app on your own computer (127.0.0.1).
-Only download content you own or have permission to save."""
+Only download content you own or have permission to save. UDM does not break DRM or other copy protection.
+Terms of use: https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-/blob/main/TERMS.md"""
 PRIVACY = """UDM collects no data. It has no accounts, no analytics and no ads.
 
 The add-on only talks to the UDM app running on your own computer (http://127.0.0.1:5757). Links you choose to

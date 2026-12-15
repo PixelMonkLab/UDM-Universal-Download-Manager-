@@ -24,6 +24,29 @@ adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
 adb logcat -c
 
+tap_text() {   # tap the on-screen button whose text matches $1
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  adb shell cat /sdcard/ui.xml > /tmp/ui.xml
+  python3 - "$1" <<'PY'
+import re,sys,subprocess
+x=open('/tmp/ui.xml',encoding='utf-8',errors='ignore').read()
+for m in re.finditer(r'<node [^>]*>', x):
+    n=m.group(0)
+    t=re.search(r' text="([^"]*)"',n); b=re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',n)
+    if t and b and re.fullmatch(sys.argv[1], t.group(1), re.I):
+        a=list(map(int,b.groups())); subprocess.run(["adb","shell","input","tap",str((a[0]+a[2])//2),str((a[1]+a[3])//2)]); print("tapped",t.group(1)); break
+else: print("no button", sys.argv[1])
+PY
+}
+
+echo "== 0. First start: the terms of use"
+adb shell am start -n $PKG/.MainActivity
+sleep 10
+shot 00-terms
+adb shell cat /sdcard/ui.xml | grep -q "absolutely no warranty" && echo "OK terms shown on first start" || { echo "FAIL terms not shown"; fail=1; }
+tap_text "I agree"
+sleep 2
+
 echo "== 1. Home screen + floating bubble"
 adb shell am start -n $PKG/.MainActivity --ez udm_bubble true
 sleep 12
@@ -134,7 +157,7 @@ H='-H X-VideoGrab:1 -H Content-Type:application/json'
 echo "ping: $(curl -s -m 5 $H http://127.0.0.1:5757/api/ping)"
 code=$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:5757/api/ping)
 [ "$code" = 403 ] && echo "OK calls without the add-on header are refused" || { echo "FAIL no-header call got $code"; fail=1; }
-r=$(curl -s -m 10 $H -d '{"url":"https://www.w3schools.com/html/movie.mp4","filename":"from-firefox.mp4","referer":"https://www.w3schools.com/"}' http://127.0.0.1:5757/api/fetch)
+r=$(curl -s -m 10 $H -d '{"url":"https://www.w3schools.com/html/mov_bbb.mp4","filename":"from-firefox.mp4","referer":"https://www.w3schools.com/"}' http://127.0.0.1:5757/api/fetch)
 echo "fetch: $r"
 jid=$(echo "$r" | python3 -c "import json,sys;print(json.load(sys.stdin).get('job_id',''))")
 st=""
@@ -149,20 +172,6 @@ echo "info: $r"
 echo "$r" | grep -q '"title"' && echo "OK info works" || echo "CHECK info"
 
 echo "== 7. Record the screen (for videos without a link)"
-tap_text() {   # tap the on-screen button whose text matches $1
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-  adb shell cat /sdcard/ui.xml > /tmp/ui.xml
-  python3 - "$1" <<'PY'
-import re,sys,subprocess
-x=open('/tmp/ui.xml',encoding='utf-8',errors='ignore').read()
-for m in re.finditer(r'<node [^>]*>', x):
-    n=m.group(0)
-    t=re.search(r' text="([^"]*)"',n); b=re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',n)
-    if t and b and re.fullmatch(sys.argv[1], t.group(1), re.I):
-        a=list(map(int,b.groups())); subprocess.run(["adb","shell","input","tap",str((a[0]+a[2])//2),str((a[1]+a[3])//2)]); print("tapped",t.group(1)); break
-else: print("no button", sys.argv[1])
-PY
-}
 adb shell am start -n $PKG/.MainActivity --ez udm_record true
 sleep 4
 shot 10-record-permission
