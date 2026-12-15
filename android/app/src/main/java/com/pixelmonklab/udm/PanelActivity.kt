@@ -185,6 +185,7 @@ class PanelActivity : ComponentActivity() {
             state = when {
                 info != null && (info.choices.isNotEmpty() || info.list != null) -> PanelState.Ready(info)
                 firstError != null -> PanelState.Failed(url, friendly(firstError))
+                info != null -> PanelState.Failed(url, "The site didn't hand over this video. It may want you to be logged in.")
                 else -> PanelState.Failed(url, "No downloadable video was found on this page.")
             }
             if (autoDownload) (state as? PanelState.Ready)?.let { r ->

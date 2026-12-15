@@ -121,7 +121,8 @@ object Engine {
             val page = e.optString("webpage_url").ifEmpty { null } ?: e.optString("url").takeIf { it.startsWith("http") }
             val fmts = e.optJSONArray("formats")
             val video = (fmts != null && fmts.length() > 0) || type == "url" || type == "url_transparent" || e.optDouble("duration", 0.0) > 0
-            val title = e.optString("title").let { if (it == "null") "" else it.trim() }
+            // yt-dlp names untitled items "Pinterest video #e1_…": treat that as no title
+            val title = e.optString("title").let { if (it == "null" || Regex("""^\w+ video #\S+$""").matches(it)) "" else it.trim() }
             if (video) {
                 if (page == null) continue
                 items += ListItem(i + 1, title, page, small, e.optDouble("duration", 0.0).toLong(), false, "", page)
@@ -179,11 +180,13 @@ object Engine {
                 choices += Choice("${h}p", detail, "bv*[height<=$h]+ba/b[height<=$h]", null, total)
             }
             choices.add(0, Choice("Best", "Highest quality available", "bv*+ba/b", null, choices.first().sizeBytes))
-        } else if (formats.length() == 0 && thumbs(j).isNotEmpty()) {
+        } else if (formats.length() == 0 && j.optString("extractor_key").startsWith("Pinterest") && thumbs(j).isNotEmpty()) {
             // a picture post (e.g. a Pinterest picture pin): the full-size original picture
             val big = thumbs(j).last()
             choices += Choice("Picture", "Full-size original" + (if (big.second > 0) " · ${big.second}×${big.third}" else ""),
                 "", null, 0, fileUrl = big.first)
+        } else if (formats.length() == 0 && j.optString("url").isEmpty()) {
+            // nothing downloadable came back (the site blocked it or wants a login): no choices -> clear message
         } else {
             val size = j.optLong("filesize", 0).takeIf { it > 0 } ?: j.optLong("filesize_approx", 0)
             val ext = j.optString("ext", "").uppercase()
@@ -196,10 +199,11 @@ object Engine {
         }
         return MediaInfo(
             url = j.optString("webpage_url", url).ifEmpty { url },
-            title = j.optString("title", "").ifEmpty { j.optString("id", "Video") },
+            title = j.optString("title", "").takeIf { it.isNotEmpty() && it != "null" && !Regex("""^\w+ video #\S+$""").matches(it) }
+                ?: j.optString("id", "Video"),
             thumbnail = j.optString("thumbnail", "").ifEmpty { null },
             durationSec = duration,
-            uploader = j.optString("uploader", "").ifEmpty { null },
+            uploader = j.optString("uploader", "").takeIf { it.isNotEmpty() && it != "null" },
             site = j.optString("extractor_key", "").ifEmpty { null },
             choices = choices,
             isVideo = isVideo,
