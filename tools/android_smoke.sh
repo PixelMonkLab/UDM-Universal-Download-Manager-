@@ -207,7 +207,7 @@ shot 13-playlist-list
 adb shell "am start -n $PKG/.PanelActivity --es udm_url 'https://www.youtube.com/watch?v=Iu4ja4yVgzs&list=PLBB231211A4F62143'"
 sleep 25
 shot 14-video-in-playlist
-adb shell cat /sdcard/ui.xml | grep -q "show the whole playlist" && echo "OK single video offers the whole playlist" || echo "CHECK whole-playlist button (YouTube may block this machine)"
+adb shell cat /sdcard/ui.xml | grep -qi "the whole playlist" && echo "OK single video offers the whole playlist" || echo "CHECK whole-playlist button (YouTube may block this machine)"
 
 echo "== log"
 log
