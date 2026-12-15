@@ -59,6 +59,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import coil.compose.AsyncImage
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.Job as CJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -158,7 +166,7 @@ class PanelActivity : ComponentActivity() {
                 Engine.probe(this@PanelActivity, url, referer)
             } catch (e: Throwable) { android.util.Log.w("UDM", "probe failed: $url", e); firstError = e; null }
             // The site itself isn't supported: use the video streams the browser saw on the page instead.
-            if (info == null || info.choices.isEmpty()) {
+            if (info == null || (info.choices.isEmpty() && info.list == null)) {
                 val ordered = streams.sortedBy { s ->
                     when {
                         s.contains(".m3u8", true) && s.contains("master", true) -> 0
@@ -175,17 +183,30 @@ class PanelActivity : ComponentActivity() {
                 }
             }
             state = when {
-                info != null && info.choices.isNotEmpty() -> PanelState.Ready(info)
+                info != null && (info.choices.isNotEmpty() || info.list != null) -> PanelState.Ready(info)
                 firstError != null -> PanelState.Failed(url, friendly(firstError))
                 else -> PanelState.Failed(url, "No downloadable video was found on this page.")
             }
-            if (autoDownload) (state as? PanelState.Ready)?.let { download(it.info, it.info.choices.last { c -> c.audio == null }) }
+            if (autoDownload) (state as? PanelState.Ready)?.let { r ->
+                val l = r.info.list
+                if (l != null) downloadList(l, l.items, "best", l.kind == "playlist")
+                else download(r.info, r.info.choices.last { c -> c.audio == null })
+            }
         }
     }
 
     private fun friendly(e: Throwable): String = Errors.friendly(e.message.orEmpty())
 
     private fun download(info: MediaInfo, c: Choice) {
+        if (c.fileUrl != null) {
+            val ext = Regex("""\.(jpe?g|png|gif|webp|avif)(\?|$)""").find(c.fileUrl.lowercase())?.groupValues?.get(1) ?: "jpg"
+            val base = info.title.replace(Regex("""[\\/:*?"<>|]"""), "_").take(100).ifBlank { "Picture" }
+            DownloadService.enqueue(this, Job(url = c.fileUrl, title = info.title, thumbnail = info.thumbnail,
+                choiceLabel = "Picture", format = "", kind = "file", fileName = "$base.$ext", referer = info.url))
+            state = PanelState.Added(info.title)
+            lifecycleScope.launch { delay(1100); finish() }
+            return
+        }
         Prefs.setLastChoice(this, c.label)
         DownloadService.enqueue(this, Job(
             url = info.url, title = info.title, thumbnail = info.thumbnail,
@@ -225,7 +246,7 @@ class PanelActivity : ComponentActivity() {
                             is PanelState.NeedLink -> NeedLink()
                             is PanelState.Loading -> Loading(s.url)
                             is PanelState.Failed -> Failed(s)
-                            is PanelState.Ready -> Ready(s.info)
+                            is PanelState.Ready -> if (s.info.list != null) ListPanel(s.info, s.info.list) else Ready(s.info)
                             is PanelState.Added -> Added(s.title)
                         }
                     }
@@ -322,6 +343,121 @@ class PanelActivity : ComponentActivity() {
         }
     }
 
+    private fun safe(n: String) = n.replace(Regex("""[\\/:*?"<>|\u0000-\u001f]"""), "_").trim().take(100)
+
+    /** Downloads the ticked items of a playlist / board: videos in the chosen quality, pictures full size. */
+    private fun downloadList(list: MediaList, picked: List<ListItem>, quality: String, numbered: Boolean) {
+        val width = maxOf(2, (picked.maxOfOrNull { it.n } ?: 1).toString().length)
+        val t0 = System.currentTimeMillis()
+        picked.forEachIndexed { i, it ->
+            val num = it.n.toString().padStart(width, '0')
+            val base = safe(it.title).ifEmpty { "${safe(list.title)} $num" }
+            val prefix = if (numbered) "$num - " else ""
+            val job = if (it.picture) {
+                val ext = Regex("""\.(jpe?g|png|gif|webp|avif)(\?|$)""").find(it.url.lowercase())?.groupValues?.get(1) ?: "jpg"
+                Job(url = it.url, title = it.title.ifEmpty { base }, thumbnail = it.thumbnail, choiceLabel = "Picture",
+                    format = "", kind = "file", fileName = "$prefix$base.$ext", referer = it.page, album = list.title,
+                    created = t0 + i)
+            } else {
+                val audio = quality == "mp3"
+                val h = quality.toIntOrNull()
+                Job(url = it.url, title = it.title.ifEmpty { base }, thumbnail = it.thumbnail,
+                    choiceLabel = if (audio) "Audio MP3" else if (h != null) "${h}p" else "Best",
+                    format = when { audio -> "ba/b"; h != null -> "bv*[height<=$h]+ba/b[height<=$h]"; else -> "bv*+ba/b" },
+                    audio = if (audio) "mp3" else null,
+                    fileName = if (numbered) "$prefix$base" else null, album = list.title, created = t0 + i)
+            }
+            Jobs.add(job)
+        }
+        DownloadService.send(this, DownloadService.ACTION_KICK)
+        state = PanelState.Added("${picked.size} items from “${list.title}”")
+        lifecycleScope.launch { delay(1300); finish() }
+    }
+
+    @Composable
+    private fun ListPanel(info: MediaInfo, list: MediaList) {
+        val ticked = remember(list) { mutableStateMapOf<Int, Boolean>().apply { list.items.forEach { put(it.n, true) } } }
+        var filter by remember(list) { mutableStateOf(0) }          // 0 all, 1 videos, 2 pictures
+        var quality by remember(list) { mutableStateOf("best") }
+        var numbered by remember(list) { mutableStateOf(list.kind == "playlist") }
+        val shown = list.items.filter { filter == 0 || (filter == 1 && !it.picture) || (filter == 2 && it.picture) }
+        val picked = list.items.filter { ticked[it.n] == true }
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                    if (info.thumbnail != null) AsyncImage(info.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(list.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("title"))
+                    val what = when (list.kind) { "board" -> "Pinterest board"; "playlist" -> "Playlist"; else -> "Post" }
+                    Text(listOfNotNull(what, if (list.videos > 0) "${list.videos} videos" else null,
+                        if (list.pictures > 0) "${list.pictures} pictures" else null).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${picked.size} of ${list.items.size} selected", style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.weight(1f).testTag("selected_count"))
+                TextButton(onClick = { shown.forEach { ticked[it.n] = true } }) { Text("All") }
+                TextButton(onClick = { list.items.forEach { ticked[it.n] = false } }) { Text("None") }
+            }
+            if (list.videos > 0 && list.pictures > 0) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Everything", "Videos", "Pictures").forEachIndexed { i, t ->
+                    FilterChip(selected = filter == i, onClick = {
+                        filter = i
+                        list.items.forEach { ticked[it.n] = i == 0 || (i == 1 && !it.picture) || (i == 2 && it.picture) }
+                    }, label = { Text(t) })
+                }
+            }
+            LazyColumn(Modifier.heightIn(max = 300.dp).testTag("items")) {
+                items(shown, key = { it.n }) { it ->
+                    Row(Modifier.fillMaxWidth().clickable { ticked[it.n] = ticked[it.n] != true }.padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = ticked[it.n] == true, onCheckedChange = { v -> ticked[it.n] = v })
+                        Box(Modifier.width(64.dp).height(44.dp).clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)) {
+                            if (it.thumbnail != null) AsyncImage(it.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            Icon(if (it.picture) Icons.Filled.Image else Icons.Filled.PlayCircle, null, tint = Color.White,
+                                modifier = Modifier.align(Alignment.BottomStart).padding(2.dp).size(14.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(it.title.ifEmpty { (if (it.picture) "Picture " else "Video ") + it.n }, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                            val extra = if (it.picture) it.size else duration(it.durationSec)
+                            if (extra.isNotEmpty()) Text(extra, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+            if (picked.any { !it.picture }) {
+                Spacer(Modifier.height(8.dp))
+                Text("Videos in", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("best" to "Best", "1080" to "1080p", "720" to "720p", "480" to "480p", "mp3" to "Audio MP3").forEach { (v, t) ->
+                        FilterChip(selected = quality == v, onClick = { quality = v }, label = { Text(t) })
+                    }
+                }
+            }
+            if (list.kind == "playlist") Row(Modifier.clickable { numbered = !numbered }, verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = numbered, onCheckedChange = { numbered = it })
+                Text("Number files in playlist order", style = MaterialTheme.typography.bodySmall)
+            }
+            Text("Saved in an album called “${list.title}”" + (if (list.pictures > 0) " · pictures in full size" else ""),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp))
+            Button(onClick = { downloadList(list, picked, quality, numbered) }, enabled = picked.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().testTag("download")) {
+                Icon(Icons.Filled.Download, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                Text("Download ${picked.size} item" + if (picked.size == 1) "" else "s")
+            }
+        }
+    }
+
     @Composable
     private fun Ready(info: MediaInfo) {
         val remembered = Prefs.lastChoice(this)
@@ -347,8 +483,15 @@ class PanelActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
+            info.playlistUrl?.let { pl ->
+                TextButton(onClick = { start(pl) }, modifier = Modifier.testTag("whole_playlist")) {
+                    Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                    Text("This video is in a playlist: show the whole playlist")
+                }
+            }
             Spacer(Modifier.height(14.dp))
-            Text("Quality", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (info.choices.any { it.fileUrl != null }) "Download" else "Quality",
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(6.dp))
             LazyColumn(Modifier.heightIn(max = 300.dp)) {
                 items(info.choices, key = { it.label }) { c ->

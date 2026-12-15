@@ -1091,6 +1091,53 @@ def api_choose_folder():
     return jsonify(s)
 
 
+MAX_LIST_ITEMS = 3000
+
+
+def youtube_playlist_url(url: str) -> str | None:
+    """A single YouTube video opened from a playlist ('watch?v=…&list=…'): the link to that whole playlist."""
+    m = re.search(r"[?&]list=([\w-]{10,})", url)
+    if m and ("youtube.com" in url or "youtu.be" in url) and not m[1].startswith(("RD", "UL", "LL", "WL")):
+        return f"https://www.youtube.com/playlist?list={m[1]}"   # (mixes / liked / watch later are personal or endless)
+    return None
+
+
+def describe_list(raw: dict, url: str) -> dict:
+    """A playlist, channel, Pinterest board or carousel -> every item with its title, length, picture and type.
+    Picture-only items (most Pinterest pins) get the address of the full-size original picture."""
+    items = []
+    for i, e in enumerate(raw.get("entries") or []):
+        if i >= MAX_LIST_ITEMS:
+            break
+        if not isinstance(e, dict):
+            continue
+        kind = e.get("_type") or "video"
+        thumbs = sorted([t for t in (e.get("thumbnails") or []) if isinstance(t, dict) and t.get("url")],
+                        key=lambda t: (t.get("width") or 0) * (t.get("height") or 0))
+        small = next((t["url"] for t in thumbs if (t.get("width") or 0) >= 200), None) or e.get("thumbnail") \
+            or (thumbs[-1]["url"] if thumbs else None)
+        page = e.get("webpage_url") or (e.get("url") if str(e.get("url") or "").startswith("http") else "") or ""
+        video = bool(e.get("formats")) or kind in ("url", "url_transparent") or bool(e.get("duration"))
+        item = {"n": i + 1, "id": str(e.get("id") or i + 1), "title": (e.get("title") or "").strip(),
+                "duration": e.get("duration"), "thumbnail": small, "type": "video" if video else "image",
+                "url": page}
+        if not video:
+            if not thumbs:
+                continue
+            big = thumbs[-1]
+            item.update(url=big["url"], page=page,
+                        size=f"{big.get('width')}×{big.get('height')}" if big.get("width") else "")
+        if item["url"]:
+            items.append(item)
+    plat = detect_platform(url)
+    pics = sum(1 for x in items if x["type"] == "image")
+    kind = "board" if plat == "Pinterest" else ("playlist" if len(items) > 1 else "post")
+    return {"title": raw.get("title") or raw.get("id") or "Playlist", "kind": kind, "platform": plat,
+            "uploader": raw.get("uploader") or raw.get("channel") or "", "count": len(items),
+            "videos": len(items) - pics, "pictures": pics, "items": items,
+            "more": i + 1 >= MAX_LIST_ITEMS if items else False}
+
+
 @app.post("/api/info")
 def api_info():
     data = request.get_json(force=True)
@@ -1103,7 +1150,16 @@ def api_info():
         if ref.startswith("http"):
             o["http_headers"] = {"Referer": ref}
         with yt_dlp.YoutubeDL(o) as ydl:
-            info = ydl.extract_info(url, download=False)
+            raw = ydl.extract_info(url, download=False, process=False)
+            if raw.get("_type") in ("playlist", "multi_video") and raw.get("entries") is not None:
+                # A playlist / Pinterest board / carousel: list every item (without reading each one)
+                lst = describe_list(raw, url)
+                if lst["count"] > 1:
+                    first = lst["items"][0]
+                    return jsonify(platform=lst["platform"], title=lst["title"], uploader=lst["uploader"],
+                                   thumbnail=first.get("thumbnail"), duration=None, heights=[],
+                                   items=lst["count"], has_subtitles=False, list=lst)
+            info = ydl.process_ie_result(raw, download=False)
     except Exception as e:
         return jsonify(error=clean_error(e)), 400
     entries = info.get("entries")
@@ -1121,7 +1177,51 @@ def api_info():
         heights=heights,
         items=len(entries) if entries else 1,
         has_subtitles=bool(first.get("subtitles")) or bool(first.get("automatic_captions")),
+        playlist_url=youtube_playlist_url(url),
     )
+
+
+@app.post("/api/download-list")
+def api_download_list():
+    """Download several items of a playlist / Pinterest board at once, into a folder named after it.
+    Videos go through the video downloader (chosen quality), pictures through the file downloader."""
+    data = request.get_json(force=True)
+    items = [x for x in (data.get("items") or []) if isinstance(x, dict) and str(x.get("url", "")).startswith("http")]
+    if not items:
+        return jsonify(error="Choose at least one item."), 400
+    title = safe_name(data.get("title") or "") or "Playlist"
+    folder = Path(data.get("folder") or download_dir()).expanduser() / title
+    folder.mkdir(parents=True, exist_ok=True)
+    numbered = bool(data.get("numbered", data.get("kind") == "playlist"))
+    width = max(2, len(str(max(int(x.get("n") or 0) for x in items))))
+    source = data.get("source") or "app"
+    ids = []
+    for x in items:
+        n = int(x.get("n") or 0)
+        base = safe_name(x.get("title") or "") or f"{title} {n:0{width}d}"
+        prefix = f"{n:0{width}d} - " if numbered else ""
+        if x.get("type") == "image":
+            ext = re.search(r"\.(jpe?g|png|gif|webp|avif)(?:$|\?)", x["url"].lower())
+            fname = prefix + base + "." + (ext[1] if ext else "jpg")
+            d = {"url": x["url"], "kind": "file", "source": source, "filename": fname, "title": base,
+                 "referer": x.get("page") or "", "category": "Pictures", "thumbnail": x.get("thumbnail")}
+            job = new_job(d)
+            job.update(custom_name=fname, filename_planned=fname, title=base)
+        else:
+            d = {"url": x["url"], "mode": data.get("mode", "video"), "quality": data.get("quality", "best"),
+                 "audio_format": data.get("audio_format", "mp3"), "mac_compat": data.get("mac_compat", True),
+                 "cookies": data.get("cookies"), "title": x.get("title") or "", "thumbnail": x.get("thumbnail"),
+                 "filename": (prefix + base) if numbered else "", "source": source,
+                 "embed_cover": data.get("embed_cover", True), "subtitles": data.get("subtitles", "off"),
+                 "save_thumbnail": data.get("save_thumbnail", False)}
+            job = new_job(d)
+        job["folder"] = str(folder)
+        job["list_title"] = title
+        enqueue(job, d)
+        ids.append(job["id"])
+    if source in ("app", "phone"):
+        desktop_notify("⬇️ Downloading " + (f"{len(ids)} items" if len(ids) > 1 else "1 item"), title)
+    return jsonify(job_ids=ids, job_id=ids[0], folder=str(folder))
 
 
 @app.post("/api/download")

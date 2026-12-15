@@ -154,6 +154,23 @@ def _plan(size: int | None, ranges: bool, connections: int) -> list[dict]:
     return segs
 
 
+_RESERVE = threading.Lock()
+
+
+def _reserve_part(folder: Path, filename: str) -> Path:
+    """Picks a free name for a new download and creates its .part file at once, so two downloads with the
+    same name at the same time (e.g. two Pinterest pins called "Idea") never share one .part file."""
+    target = folder / filename
+    with _RESERVE:
+        for i in range(1, 10000):
+            cand = target if i == 1 else target.with_name(f"{target.stem} ({i}){target.suffix}")
+            part = Path(str(cand) + ".part")
+            if not cand.exists() and not part.exists():
+                part.touch()
+                return part
+    raise IOError("No free file name")
+
+
 def run_file_download(job: dict, headers: dict, folder: Path, connections: int, unique_path) -> None:
     """Download job["url"] into folder. Updates job in place. Raises on failure."""
     lock = threading.Lock()
@@ -178,8 +195,7 @@ def run_file_download(job: dict, headers: dict, folder: Path, connections: int, 
         if job.get("custom_name") and "." not in job["custom_name"] and "." in info["filename"]:
             filename += "." + info["filename"].rsplit(".", 1)[-1]
         folder.mkdir(parents=True, exist_ok=True)
-        final_guess = unique_path(folder / filename)
-        part = Path(str(final_guess) + ".part")
+        part = _reserve_part(folder, filename)
         segs = _plan(size, ranges, connections)
         job["_part"] = str(part)
         state_file = Path(str(part) + ".vgstate")
@@ -333,7 +349,8 @@ def run_file_download(job: dict, headers: dict, folder: Path, connections: int, 
     if size is None:
         with open(part, "r+b") as f:
             f.truncate(done)
-    final = unique_path(folder / filename)
+    reserved = Path(str(part)[:-len(".part")]) if str(part).endswith(".part") else folder / filename
+    final = reserved if not reserved.exists() else unique_path(reserved)
     part.replace(final)
     try:
         state_file.unlink()

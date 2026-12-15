@@ -186,6 +186,28 @@ else
   echo "FAIL no screen recording saved"; fail=1; log
 fi
 
+echo "== 8. A whole Pinterest board (13 picture pins) and a YouTube playlist list"
+BOARD="https://www.pinterest.com/wholefoods/edible-celebrations/"
+adb shell am start -n $PKG/.PanelActivity --es udm_url "$BOARD"
+sleep 30
+shot 12-board-list
+adb shell am start -n $PKG/.PanelActivity --es udm_url "$BOARD" --ez udm_auto true
+ok=0
+for i in $(seq 1 60); do
+  n=$(adb shell content query --uri content://media/external/images/media --projection relative_path 2>/dev/null | grep -c "UDM/Juice")
+  [ "${n:-0}" -ge 13 ] && { ok=1; break; }
+  sleep 3
+done
+adb shell content query --uri content://media/external/images/media --projection _display_name:relative_path:width:height | grep UDM | head -5
+echo "board pictures saved: $n"
+[ $ok = 1 ] && echo "OK whole Pinterest board saved (13 full-size pictures) in its own album" || { echo "FAIL board: $n of 13"; fail=1; log; }
+adb shell am start -n $PKG/.PanelActivity --es udm_url "https://www.youtube.com/playlist?list=PLBB231211A4F62143"
+sleep 30
+shot 13-playlist-list
+adb shell am start -n $PKG/.PanelActivity --es udm_url "https://www.youtube.com/watch?v=Iu4ja4yVgzs&list=PLBB231211A4F62143"
+sleep 25
+shot 14-video-in-playlist
+
 echo "== log"
 log
 exit $fail

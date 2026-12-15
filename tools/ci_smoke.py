@@ -192,6 +192,25 @@ def main():
     print(("PASS " if jv.get("status") == "done" else "WARN ") + "YouTube video:", jv.get("status"),
           jv.get("filename"), (jv.get("error") or "")[:300], flush=True)
 
+    # 2b. a whole Pinterest board (13 picture pins): list it, download every pin into its own folder
+    info = call("/api/info", {"url": "https://www.pinterest.com/wholefoods/edible-celebrations/"}, timeout=90)
+    lst = info.get("list") or {}
+    if lst.get("count"):
+        r = call("/api/download-list", {"title": lst["title"], "kind": lst["kind"], "items": lst["items"],
+                                        "mode": "video", "quality": "best", "source": "app"})
+        jobs = [wait(i, secs=180) for i in r.get("job_ids", [])]
+        done = [j for j in jobs if j.get("status") == "done"]
+        sizes = [os.path.getsize(j["file"]) for j in done if j.get("file") and os.path.exists(j["file"])]
+        check("whole Pinterest board", len(done) == lst["count"] and all(x > 50_000 for x in sizes),
+              f"{len(done)} of {lst['count']} pictures in {r.get('folder')}")
+    else:
+        print("WARN Pinterest board couldn't be read from this machine:", info.get("error"), flush=True)
+
+    # 2c. a YouTube playlist is listed with all its videos (warning only)
+    pl = call("/api/info", {"url": "https://www.youtube.com/playlist?list=PLBB231211A4F62143"}, timeout=90)
+    print(("PASS " if (pl.get("list") or {}).get("count", 0) >= 20 else "WARN ") + "YouTube playlist listed:",
+          (pl.get("list") or {}).get("count"), pl.get("error") or "", flush=True)
+
     # 3. quit in the middle of a download, start again -> it continues by itself
     big = call("/api/fetch", {"url": BIG, "connections": 8, "source": "app"}).get("job_id")
     for _ in range(120):

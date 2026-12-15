@@ -55,7 +55,8 @@ from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QGuiApplica
                            QKeySequence, QPainter, QPalette, QPixmap)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,  # noqa: E402
                                QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
-                               QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
+                               QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QMainWindow,
                                QMenu, QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton,
                                QRadioButton, QSizePolicy, QSlider, QSpinBox, QSplitter, QStyle,
                                QStyledItemDelegate, QSystemTrayIcon,
@@ -511,6 +512,43 @@ class VideoDialog(QDialog):
         prev.addLayout(meta, 1)
         lay.addLayout(prev)
 
+        # a single YouTube video opened from a playlist: offer the whole playlist
+        self.pl_btn = QPushButton("📋 This video is part of a playlist – show the whole playlist")
+        self.pl_btn.setVisible(False)
+        self.pl_btn.clicked.connect(self.open_playlist)
+        lay.addWidget(self.pl_btn)
+
+        # playlist / Pinterest board / carousel: every item with a tick box
+        self.listbox = QGroupBox("Items")
+        lg = QVBoxLayout(self.listbox)
+        bar = QHBoxLayout()
+        self.l_count = QLabel()
+        b_all = QPushButton("Select all")
+        b_none = QPushButton("None")
+        self.l_filter = QComboBox()
+        for label, v in (("All items", "all"), ("Only videos", "video"), ("Only pictures", "image")):
+            self.l_filter.addItem(label, v)
+        b_all.clicked.connect(lambda: self.tick_all(True))
+        b_none.clicked.connect(lambda: self.tick_all(False))
+        self.l_filter.currentIndexChanged.connect(self.apply_filter)
+        bar.addWidget(self.l_count, 1)
+        bar.addWidget(self.l_filter)
+        bar.addWidget(b_all)
+        bar.addWidget(b_none)
+        lg.addLayout(bar)
+        self.l_list = QListWidget()
+        self.l_list.setMinimumHeight(220)
+        self.l_list.itemChanged.connect(lambda _i: self.update_count())
+        lg.addWidget(self.l_list)
+        self.l_numbered = QCheckBox("Number the files in playlist order (01 - …, 02 - …)")
+        lg.addWidget(self.l_numbered)
+        self.l_note = QLabel()
+        self.l_note.setWordWrap(True)
+        lg.addWidget(self.l_note)
+        self.listbox.setVisible(False)
+        lay.addWidget(self.listbox, 1)
+        self.list_info = None
+
         grid = QGridLayout()
         self.r_video = QRadioButton("🎬 Video (MP4)")
         self.r_audio = QRadioButton("🎵 Audio only")
@@ -542,6 +580,7 @@ class VideoDialog(QDialog):
         self.trim = QGroupBox("✂️ Trim (only part of the video)")
         self.trim.setCheckable(True)
         self.trim.setChecked(False)
+        self.trim.setObjectName("trim")
         tg = QGridLayout(self.trim)
         self.s_start = QSlider(Qt.Orientation.Horizontal)
         self.s_end = QSlider(Qt.Orientation.Horizontal)
@@ -567,6 +606,7 @@ class VideoDialog(QDialog):
         lay.addWidget(self.trim)
 
         ex = QGroupBox("Options")
+        self.options = ex
         eg = QGridLayout(ex)
         self.compat = QCheckBox("Plays in QuickTime / Windows player (H.264)")
         self.all_items = QCheckBox("All items (carousel / playlist)")
@@ -602,6 +642,7 @@ class VideoDialog(QDialog):
         b.addWidget(cancel)
         b.addWidget(go)
         lay.addLayout(b)
+        self.go = go
 
         # remembered choices
         self.r_audio.setChecked(self.prefs.value("mode", "video") == "audio")
@@ -628,7 +669,7 @@ class VideoDialog(QDialog):
         if not url:
             return
         self.err.setText("")
-        self.title.setText("Fetching…")
+        self.title.setText("Fetching… (a long playlist or board can take a moment)")
         self.meta.setText("")
         body = {"url": url, "cookies": self.login.currentData(), "referer": self.ref.text().strip()}
         in_background(lambda: API.post("/api/info", body), self.got_info, self.info_failed)
@@ -639,13 +680,22 @@ class VideoDialog(QDialog):
 
     def got_info(self, info):
         self.info = info
+        self.show_list(info.get("list"))
+        self.pl_btn.setVisible(bool(info.get("playlist_url")) and not info.get("list"))
         title = info.get("title") or "Untitled"
         if re.match(r"^(master|index|playlist|manifest)\b", title, re.I) and self.fname.text().strip():
             title = self.fname.text().strip()
         self.title.setText(title)
-        bits = [info.get("platform"), info.get("uploader"),
-                ("Length " + fmt_secs(info["duration"])) if info.get("duration") else "",
-                f"{info['items']} items" if (info.get("items") or 1) > 1 else ""]
+        lst = info.get("list")
+        if lst:
+            what = {"board": "Pinterest board", "playlist": "Playlist"}.get(lst["kind"], "Post")
+            parts = [f"{lst['videos']} videos" if lst["videos"] else "", f"{lst['pictures']} pictures" if lst["pictures"] else ""]
+            title = "📋 " + title
+            bits = [what, info.get("uploader"), " + ".join(p for p in parts if p)]
+        else:
+            bits = [info.get("platform"), info.get("uploader"),
+                    ("Length " + fmt_secs(info["duration"])) if info.get("duration") else "",
+                    f"{info['items']} items" if (info.get("items") or 1) > 1 else ""]
         self.meta.setText(" · ".join(b for b in bits if b))
         if info.get("heights"):
             keep = self.quality.currentData()
@@ -667,6 +717,102 @@ class VideoDialog(QDialog):
             in_background(lambda: urllib.request.urlopen(info["thumbnail"], timeout=10,
                                                          context=udm_update.ssl_context()).read(), self.got_thumb)
 
+    def open_playlist(self):
+        u = (self.info or {}).get("playlist_url")
+        if u:
+            self.url.setText(u)
+            self.fetch()
+
+    def show_list(self, lst):
+        """Fill the tick-box list for a playlist / board, or hide it for a single video."""
+        self.list_info = lst
+        on = bool(lst)
+        self.listbox.setVisible(on)
+        self.trim.setVisible(not on)
+        self.all_items.setVisible(not on)
+        self.fname.setVisible(not on)
+        self.l_list.blockSignals(True)
+        self.l_list.clear()
+        if on:
+            for it in lst["items"]:
+                icon = "🖼" if it["type"] == "image" else "🎬"
+                extra = fmt_secs(it["duration"]) if it.get("duration") else (it.get("size") or "")
+                name = it.get("title") or ("Picture" if it["type"] == "image" else "Video") + f" {it['n']}"
+                w = QListWidgetItem(f"{it['n']:>3}.  {icon}  {name}" + (f"   ({extra})" if extra else ""))
+                w.setFlags(w.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                w.setCheckState(Qt.CheckState.Checked)
+                w.setData(Qt.ItemDataRole.UserRole, it)
+                self.l_list.addItem(w)
+            self.l_filter.setVisible(lst["videos"] > 0 and lst["pictures"] > 0)
+            self.l_filter.setCurrentIndex(0)
+            self.l_numbered.setChecked(lst["kind"] == "playlist")
+            notes = []
+            if lst["pictures"]:
+                notes.append("Pictures are saved in their full original size.")
+            if lst.get("more"):
+                notes.append(f"Very long list: the first {lst['count']} items are shown.")
+            notes.append(f"Saved in a folder named “{lst['title']}”.")
+            self.l_note.setText(" ".join(notes))
+            # Quality/format only matter if there are videos
+            self.quality.setEnabled(self.r_video.isChecked() and lst["videos"] > 0)
+        self.l_list.blockSignals(False)
+        self.update_count()
+
+    def tick_all(self, on):
+        self.l_list.blockSignals(True)
+        for i in range(self.l_list.count()):
+            w = self.l_list.item(i)
+            if not w.isHidden():
+                w.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+        self.l_list.blockSignals(False)
+        self.update_count()
+
+    def apply_filter(self):
+        want = self.l_filter.currentData()
+        self.l_list.blockSignals(True)
+        for i in range(self.l_list.count()):
+            w = self.l_list.item(i)
+            it = w.data(Qt.ItemDataRole.UserRole)
+            show = want == "all" or it["type"] == want
+            w.setHidden(not show)
+            w.setCheckState(Qt.CheckState.Checked if show else Qt.CheckState.Unchecked)
+        self.l_list.blockSignals(False)
+        self.update_count()
+
+    def chosen_items(self):
+        return [self.l_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.l_list.count())
+                if self.l_list.item(i).checkState() == Qt.CheckState.Checked]
+
+    def update_count(self):
+        if not self.list_info:
+            self.go.setText("⬇ Download")
+            return
+        n = len(self.chosen_items())
+        self.l_count.setText(f"{n} of {self.list_info['count']} selected")
+        self.go.setText(f"⬇ Download {n} item" + ("s" if n != 1 else ""))
+        self.go.setEnabled(n > 0)
+
+    def download_list(self):
+        items = self.chosen_items()
+        if not items:
+            self.err.setText("Tick at least one item.")
+            return
+        mode = "video" if self.r_video.isChecked() else "audio"
+        body = {"title": self.list_info["title"], "kind": self.list_info["kind"], "items": items,
+                "mode": mode, "quality": self.quality.currentData(), "audio_format": self.afmt.currentData(),
+                "cookies": self.login.currentData(), "mac_compat": self.compat.isChecked(),
+                "numbered": self.l_numbered.isChecked(), "save_thumbnail": self.cover.isChecked(),
+                "embed_cover": self.embed.isChecked(), "subtitles": self.subs.currentData(), "source": "app"}
+        try:
+            API.post("/api/download-list", body)
+        except Exception as e:
+            self.err.setText(str(e))
+            return
+        for k, v in (("mode", mode), ("compat", self.compat.isChecked()), ("embed", self.embed.isChecked()),
+                     ("afmt", self.afmt.currentData()), ("login", self.login.currentData())):
+            self.prefs.setValue(k, v)
+        self.accept()
+
     def got_thumb(self, data):
         pm = QPixmap()
         if pm.loadFromData(data):
@@ -687,6 +833,8 @@ class VideoDialog(QDialog):
         self.trim.setChecked(True)
 
     def download(self):
+        if self.list_info and self.listbox.isVisible():
+            return self.download_list()
         url = self.url.text().strip()
         if not url:
             self.err.setText("Paste a link first.")

@@ -20,8 +20,10 @@ object Saver {
         MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
             ?: "application/octet-stream"
 
-    fun publish(ctx: Context, src: File): Saved {
+    fun publish(ctx: Context, src: File, album: String? = null): Saved {
         val name = src.name
+        val sub = album?.replace(Regex("""[\\/:*?"<>|\u0000-\u001f]"""), "_")?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
+            ?.let { "UDM/$it" } ?: "UDM"
         val mime = mimeOf(name)
         val (dir, collection) = when {
             mime.startsWith("video/") -> Environment.DIRECTORY_MOVIES to
@@ -37,11 +39,11 @@ object Saver {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/UDM")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/$sub")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val r = ctx.contentResolver
-            val uri = r.insert(collection, values) ?: error("Could not create the file in $dir/UDM")
+            val uri = r.insert(collection, values) ?: error("Could not create the file in $dir/$sub")
             try {
                 r.openOutputStream(uri)!!.use { out -> src.inputStream().use { it.copyTo(out, 1 shl 16) } }
                 values.clear(); values.put(MediaStore.MediaColumns.IS_PENDING, 0)
@@ -56,7 +58,7 @@ object Saver {
         }
         // Android 8-9: plain folders + media scan
         @Suppress("DEPRECATION")
-        val folder = File(Environment.getExternalStoragePublicDirectory(dir), "UDM").apply { mkdirs() }
+        val folder = File(Environment.getExternalStoragePublicDirectory(dir), sub).apply { mkdirs() }
         var dest = File(folder, name)
         var n = 1
         while (dest.exists()) dest = File(folder, "${name.substringBeforeLast('.')} ($n).${name.substringAfterLast('.')}").also { n++ }
