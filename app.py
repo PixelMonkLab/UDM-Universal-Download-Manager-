@@ -1204,7 +1204,7 @@ def api_download_list():
             ext = re.search(r"\.(jpe?g|png|gif|webp|avif)(?:$|\?)", x["url"].lower())
             fname = prefix + base + "." + (ext[1] if ext else "jpg")
             d = {"url": x["url"], "kind": "file", "source": source, "filename": fname, "title": base,
-                 "referer": x.get("page") or "", "category": "Pictures", "thumbnail": x.get("thumbnail")}
+                 "referer": x.get("page") or "", "category": "Images", "thumbnail": x.get("thumbnail")}
             job = new_job(d)
             job.update(custom_name=fname, filename_planned=fname, title=base)
         else:
