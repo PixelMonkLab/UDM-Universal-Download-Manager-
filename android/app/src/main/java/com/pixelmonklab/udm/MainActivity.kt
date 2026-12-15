@@ -353,7 +353,7 @@ class MainActivity : ComponentActivity() {
                         Icon(Icons.Filled.Link, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         TextField(
                             value = text, onValueChange = { text = it }, singleLine = true,
-                            placeholder = { Text("Paste a link or search…") },
+                            placeholder = { Text("Paste a link…", maxLines = 1) },
                             colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                                 focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                             modifier = Modifier.weight(1f).testTag("home_link"),
@@ -386,15 +386,15 @@ class MainActivity : ComponentActivity() {
     private fun QuickActions() {
         Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionTile(Icons.Filled.Language, "Browser", "Every download goes to UDM", Color(0xFF2F7DF6),
+                ActionTile(Icons.Filled.Language, "Browser", "Downloads go to UDM", Color(0xFF2F7DF6),
                     Modifier.weight(1f).testTag("open_browser")) { BrowserActivity.open(this@MainActivity) }
-                ActionTile(Icons.Filled.TouchApp, "Floating ball", if (bubbleOn) "On · over every app" else "Off · tap to turn on",
+                ActionTile(Icons.Filled.TouchApp, "Floating ball", if (bubbleOn) "On, over every app" else "Tap to turn on",
                     Color(0xFF8B3FF2), Modifier.weight(1f).testTag("bubble_tile"), on = bubbleOn) { setBubble(!bubbleOn) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionTile(Icons.Filled.FiberManualRecord, "Record screen", "For your videos without a link", Color(0xFFE5484D),
+                ActionTile(Icons.Filled.FiberManualRecord, "Record screen", "Videos without a link", Color(0xFFE5484D),
                     Modifier.weight(1f)) { Recording.start(this@MainActivity) }
-                ActionTile(Icons.Filled.Public, "Firefox", if (firefoxOn) "On · catches downloads" else "Off · tap to turn on",
+                ActionTile(Icons.Filled.Public, "Firefox", if (firefoxOn) "On, catches downloads" else "Tap to turn on",
                     Color(0xFFF5862C), Modifier.weight(1f), on = firefoxOn) { setFirefox(!firefoxOn) }
             }
         }
@@ -403,7 +403,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun ActionTile(icon: ImageVector, title: String, sub: String, tint: Color, modifier: Modifier = Modifier,
                            on: Boolean? = null, onClick: () -> Unit) {
-        Surface(onClick = onClick, modifier = modifier.height(112.dp), shape = RoundedCornerShape(22.dp),
+        Surface(onClick = onClick, modifier = modifier.height(128.dp), shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, if (on == true) tint.copy(alpha = .6f) else MaterialTheme.colorScheme.outline.copy(alpha = .25f))) {
             Column(Modifier.padding(14.dp)) {
@@ -416,8 +416,8 @@ class MainActivity : ComponentActivity() {
                 }
                 Spacer(Modifier.weight(1f))
                 Text(title, fontWeight = FontWeight.SemiBold)
-                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
             }
         }
     }

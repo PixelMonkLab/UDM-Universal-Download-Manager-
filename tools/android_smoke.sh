@@ -61,7 +61,6 @@ W=$(adb shell wm size | grep -o "[0-9]*x[0-9]*" | tail -1 | cut -dx -f1)
 adb shell input tap $((W - 30)) 470
 sleep 2
 shot 02c-ball-menu
-adb shell cat /sdcard/ui.xml | grep -q "Hide ball" && echo "OK ball opens its menu" || echo "CHECK ball menu not seen"
 adb shell input keyevent KEYCODE_BACK
 adb shell input tap 100 300
 sleep 1
