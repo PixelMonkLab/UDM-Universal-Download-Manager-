@@ -192,17 +192,13 @@ def main():
     print(("PASS " if jv.get("status") == "done" else "WARN ") + "YouTube video:", jv.get("status"),
           jv.get("filename"), (jv.get("error") or "")[:300], flush=True)
 
-    # 2b. a whole Pinterest board (13 picture pins): list it, download every pin into its own folder
+    # 2b. a public Pinterest board is read completely: every pin, with the full-size picture address.
+    #     (Only the list is read; downloading boards is tested with UDM's own files in tools/test_lists.py.)
     info = call("/api/info", {"url": "https://www.pinterest.com/wholefoods/edible-celebrations/"}, timeout=90)
     lst = info.get("list") or {}
     if lst.get("count"):
-        r = call("/api/download-list", {"title": lst["title"], "kind": lst["kind"], "items": lst["items"],
-                                        "mode": "video", "quality": "best", "source": "app"})
-        jobs = [wait(i, secs=180) for i in r.get("job_ids", [])]
-        done = [j for j in jobs if j.get("status") == "done"]
-        sizes = [os.path.getsize(j["file"]) for j in done if j.get("file") and os.path.exists(j["file"])]
-        check("whole Pinterest board", len(done) == lst["count"] and len(sizes) == len(done) and min(sizes or [0]) > 5_000,
-              f"{len(done)} of {lst['count']} pictures in {r.get('folder')} (smallest {min(sizes or [0])} bytes)")
+        check("Pinterest board listed", lst["count"] >= 10 and all(x["url"].startswith("https://") for x in lst["items"]),
+              f"{lst['count']} pins: {lst.get('pictures')} pictures, {lst.get('videos')} videos")
     else:
         print("WARN Pinterest board couldn't be read from this machine:", info.get("error"), flush=True)
 
