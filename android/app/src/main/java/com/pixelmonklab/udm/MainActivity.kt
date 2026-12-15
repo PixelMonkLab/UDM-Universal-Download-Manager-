@@ -14,84 +14,47 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Gavel
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
+import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var bubbleOn by mutableStateOf(false)
+    private var tab by mutableIntStateOf(0)
     private var firefoxOn by mutableStateOf(false)
     private var wantBubble = false
     private var update by mutableStateOf<Release?>(null)
@@ -122,7 +85,7 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG && intent.getBooleanExtra("udm_test", false)) Prefs.acceptTerms(this)
         whatsNew = Updater.takeWhatsNew(this)
         autoChecks()
-        setContent { UdmTheme { Home(); Dialogs() } }
+        setContent { UdmTheme { Root(); Dialogs() } }
     }
 
     /** Once every 6 hours: is there a newer UDM? Once a week: refresh the video engine (yt-dlp) so sites keep working. */
@@ -236,6 +199,7 @@ class MainActivity : ComponentActivity() {
 
     /** Test-only switches used by the automatic emulator test (debug builds only). */
     private fun debugHooks(i: Intent) {
+        tab = i.getIntExtra("udm_tab", tab)
         if (!BuildConfig.DEBUG) return
         if (i.getBooleanExtra("udm_bubble", false)) setBubble(true)
         if (i.getBooleanExtra("udm_firefox", false)) setFirefox(true)
@@ -288,223 +252,406 @@ class MainActivity : ComponentActivity() {
             .putExtra(Intent.EXTRA_STREAM, Uri.parse(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share"))
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
+    // ======================= UI =======================
+
     @Composable
-    private fun Home() {
+    private fun Root() {
         val jobs by Jobs.all.collectAsState()
-        var filter by remember { mutableStateOf(0) }
+        val active = jobs.count { it.active }
         Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp))
-                                .background(Brush.linearGradient(listOf(UdmBlue, UdmViolet))), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Download, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text("UDM", fontWeight = FontWeight.Bold)
-                                Text("Universal Download Manager", style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    },
-                    actions = {
-                        var menu by remember { mutableStateOf(false) }
-                        if (update != null) IconButton(onClick = { showUpdate = true }) {
-                            Icon(Icons.Filled.SystemUpdate, "Update available", tint = UdmGreen)
-                        }
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Menu") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Browser") }, onClick = { menu = false; BrowserActivity.open(this@MainActivity) })
-                            DropdownMenuItem(text = { Text("Record screen (video without a link)") }, onClick = { menu = false; Recording.start(this@MainActivity) })
-                            if (jobs.any { it.status == Status.DONE })
-                                DropdownMenuItem(text = { Text("Clear finished") }, onClick = { menu = false; Jobs.clearFinished() })
-                            DropdownMenuItem(text = { Text("Check for updates") }, onClick = { menu = false; checkNow() })
-                            DropdownMenuItem(text = { Text("Update video engine") }, onClick = { menu = false; updateEngine() })
-                            DropdownMenuItem(text = { Text("About UDM") }, onClick = { menu = false; showAbout = true })
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                )
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                    val items = listOf(
+                        Triple("Home", Icons.Filled.Home, "tab_home"),
+                        Triple("Downloads", Icons.Filled.Download, "tab_downloads"),
+                        Triple("Settings", Icons.Filled.Settings, "tab_settings"),
+                    )
+                    items.forEachIndexed { i, (label, icon, tag) ->
+                        NavigationBarItem(
+                            selected = tab == i, onClick = { tab = i },
+                            icon = {
+                                if (i == 1 && active > 0) BadgedBox(badge = { Badge { Text("$active") } }) { Icon(icon, null) }
+                                else Icon(icon, null)
+                            },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag(tag),
+                            colors = NavigationBarItemDefaults.colors(indicatorColor = UdmBlue.copy(alpha = .16f),
+                                selectedIconColor = UdmBlue, selectedTextColor = UdmBlue),
+                        )
+                    }
+                }
             },
         ) { pad ->
-            val shown = when (filter) {
-                1 -> jobs.filter { it.status != Status.DONE }
-                2 -> jobs.filter { it.status == Status.DONE }
-                else -> jobs
+            Box(Modifier.fillMaxSize().padding(bottom = pad.calculateBottomPadding())) {
+                AnimatedContent(targetState = tab, label = "tab") { t ->
+                    when (t) {
+                        0 -> HomeTab(jobs)
+                        1 -> DownloadsTab(jobs)
+                        else -> SettingsTab()
+                    }
+                }
             }
-            LazyColumn(Modifier.fillMaxSize().padding(pad), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                update?.let { r ->
-                    item {
-                        Card(colors = CardDefaults.cardColors(containerColor = UdmGreen.copy(alpha = .15f)),
-                            modifier = Modifier.clickable { showUpdate = true }) {
-                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.SystemUpdate, null, tint = UdmGreen)
-                                Spacer(Modifier.width(10.dp))
-                                Text("UDM ${r.version} is available", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                                TextButton(onClick = { showUpdate = true }) { Text("Update") }
-                            }
-                        }
-                    }
-                }
-                item { LinkCard() }
-                item { BubbleCard() }
-                item { FirefoxCard() }
+        }
+    }
+
+    // ---------- Home ----------
+
+    @Composable
+    private fun HomeTab(jobs: List<Job>) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item { Hero() }
+            update?.let { r ->
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState())) {
-                        listOf("All", "Active", "Finished").forEachIndexed { i, t ->
-                            val n = when (i) { 1 -> jobs.count { it.status != Status.DONE }; 2 -> jobs.count { it.status == Status.DONE }; else -> jobs.size }
-                            FilterChip(selected = filter == i, onClick = { filter = i }, label = { Text("$t ($n)") })
+                    Banner(Icons.Filled.SystemUpdate, UdmGreen, "UDM ${r.version} is available", "Tap to see what's new and update",
+                        Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) { showUpdate = true }
+                }
+            }
+            item { SectionTitle("Quick actions") }
+            item { QuickActions() }
+            val running = jobs.filter { it.active || it.status == Status.PAUSED }.take(3)
+            if (running.isNotEmpty()) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("In progress", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { tab = 1 }) { Text("See all") }
+                    }
+                }
+                items(running, key = { it.id }) { JobCard(it, Modifier.padding(horizontal = 18.dp, vertical = 5.dp)) }
+            }
+            item { SectionTitle("Ways to download") }
+            item { Tips() }
+        }
+    }
+
+    @Composable
+    private fun Hero() {
+        var text by remember { mutableStateOf("") }
+        val clip = remember { getSystemService(ClipboardManager::class.java) }
+        Box(
+            Modifier.fillMaxWidth()
+                .background(Brush.linearGradient(listOf(Color(0xFF2F7DF6), Color(0xFF5B4CF0), Color(0xFF8B3FF2))),
+                    RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
+                .statusBarsPadding().padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 26.dp)
+        ) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = .18f)),
+                        contentAlignment = Alignment.Center) { Icon(Icons.Filled.Download, null, tint = Color.White) }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("UDM", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        Text("Universal Download Manager", color = Color.White.copy(alpha = .8f), style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (update != null) IconButton(onClick = { showUpdate = true }) { Icon(Icons.Filled.SystemUpdate, "Update", tint = Color.White) }
+                }
+                Spacer(Modifier.height(22.dp))
+                Text("What do you want to\ndownload today?", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 32.sp)
+                Spacer(Modifier.height(16.dp))
+                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
+                    Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Link, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextField(
+                            value = text, onValueChange = { text = it }, singleLine = true,
+                            placeholder = { Text("Paste a link or search…") },
+                            colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                            modifier = Modifier.weight(1f).testTag("home_link"),
+                        )
+                        if (text.isEmpty()) IconButton(onClick = {
+                            val c = clip.primaryClip
+                            if (c != null && c.itemCount > 0) text = c.getItemAt(0).coerceToText(this@MainActivity).toString()
+                        }) { Icon(Icons.Filled.ContentPaste, "Paste", tint = UdmBlue) }
+                        else FilledIconButton(onClick = {
+                            val u = findUrl(text)
+                            if (u != null) startActivity(PanelActivity.forUrl(this@MainActivity, u))
+                            else BrowserActivity.open(this@MainActivity, "https://www.google.com/search?q=" + Uri.encode(text))
+                            text = ""
+                        }, colors = IconButtonDefaults.filledIconButtonColors(containerColor = UdmBlue)) {
+                            Icon(if (findUrl(text) != null) Icons.Filled.ArrowDownward else Icons.Filled.Search, "Go")
                         }
                     }
                 }
-                if (shown.isEmpty()) item {
-                    Text(
-                        if (jobs.isEmpty()) "No downloads yet.\n\nIn any app: Share → UDM, or copy a link and tap the bubble."
-                        else "Nothing here.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 28.dp).fillMaxWidth(),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+            }
+        }
+    }
+
+    @Composable
+    private fun SectionTitle(t: String) {
+        Text(t, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp))
+    }
+
+    @Composable
+    private fun QuickActions() {
+        Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionTile(Icons.Filled.Language, "Browser", "Every download goes to UDM", Color(0xFF2F7DF6),
+                    Modifier.weight(1f).testTag("open_browser")) { BrowserActivity.open(this@MainActivity) }
+                ActionTile(Icons.Filled.TouchApp, "Floating ball", if (bubbleOn) "On · over every app" else "Off · tap to turn on",
+                    Color(0xFF8B3FF2), Modifier.weight(1f).testTag("bubble_tile"), on = bubbleOn) { setBubble(!bubbleOn) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionTile(Icons.Filled.FiberManualRecord, "Record screen", "For your videos without a link", Color(0xFFE5484D),
+                    Modifier.weight(1f)) { Recording.start(this@MainActivity) }
+                ActionTile(Icons.Filled.Public, "Firefox", if (firefoxOn) "On · catches downloads" else "Off · tap to turn on",
+                    Color(0xFFF5862C), Modifier.weight(1f), on = firefoxOn) { setFirefox(!firefoxOn) }
+            }
+        }
+    }
+
+    @Composable
+    private fun ActionTile(icon: ImageVector, title: String, sub: String, tint: Color, modifier: Modifier = Modifier,
+                           on: Boolean? = null, onClick: () -> Unit) {
+        Surface(onClick = onClick, modifier = modifier.height(112.dp), shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, if (on == true) tint.copy(alpha = .6f) else MaterialTheme.colorScheme.outline.copy(alpha = .25f))) {
+            Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(tint.copy(alpha = .14f)), contentAlignment = Alignment.Center) {
+                        Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (on != null) Box(Modifier.size(10.dp).clip(CircleShape).background(if (on) UdmGreen else MaterialTheme.colorScheme.outline.copy(alpha = .4f)))
                 }
+                Spacer(Modifier.weight(1f))
+                Text(title, fontWeight = FontWeight.SemiBold)
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+
+    @Composable
+    private fun Tips() {
+        Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Tip(Icons.Filled.Share, "Share → Download with UDM", "In any app: Share, then pick UDM. You get the quality list right there.")
+            Tip(Icons.Filled.TouchApp, "Floating ball", "Copy a link anywhere and tap the ball, like AssistiveTouch.")
+            Tip(Icons.Filled.PlaylistPlay, "Playlists & Pinterest boards", "Paste the link: tick what you want and download all at once.")
+            Tip(Icons.Filled.Bolt, "Quick Settings tile", "Pull down the shade → edit → add \"UDM download\".")
+        }
+    }
+
+    @Composable
+    private fun Tip(icon: ImageVector, title: String, text: String) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surface).padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = UdmBlue)
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text(title, fontWeight = FontWeight.Medium)
+                Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+
+    @Composable
+    private fun Banner(icon: ImageVector, tint: Color, title: String, sub: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+        Surface(onClick = onClick, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = tint.copy(alpha = .13f)) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null, tint = tint)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontWeight = FontWeight.SemiBold)
+                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.Filled.ChevronRight, null, tint = tint)
+            }
+        }
+    }
+
+    // ---------- Downloads ----------
+
+    @Composable
+    private fun DownloadsTab(jobs: List<Job>) {
+        var filter by remember { mutableIntStateOf(0) }
+        val shown = when (filter) {
+            1 -> jobs.filter { it.status != Status.DONE }
+            2 -> jobs.filter { it.status == Status.DONE }
+            else -> jobs
+        }
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Downloads", fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (jobs.any { it.status == Status.DONE }) TextButton(onClick = { Jobs.clearFinished() }) { Text("Clear finished") }
+            }
+            Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("All" to jobs.size, "Active" to jobs.count { it.status != Status.DONE }, "Finished" to jobs.count { it.status == Status.DONE })
+                    .forEachIndexed { i, (t, n) ->
+                        FilterChip(selected = filter == i, onClick = { filter = i }, label = { Text("$t  $n") }, shape = RoundedCornerShape(50),
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = UdmBlue, selectedLabelColor = Color.White))
+                    }
+            }
+            if (shown.isEmpty()) {
+                Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center) {
+                    Box(Modifier.size(96.dp).clip(CircleShape).background(Brush.linearGradient(listOf(UdmBlue.copy(.18f), UdmViolet.copy(.18f)))),
+                        contentAlignment = Alignment.Center) { Icon(Icons.Filled.CloudDownload, null, tint = UdmBlue, modifier = Modifier.size(44.dp)) }
+                    Spacer(Modifier.height(16.dp))
+                    Text(if (jobs.isEmpty()) "No downloads yet" else "Nothing here", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Share a link to UDM from any app, or copy it and tap the floating ball.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            } else LazyColumn(contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(shown, key = { it.id }) { JobCard(it) }
             }
         }
     }
 
     @Composable
-    private fun LinkCard() {
-        var text by remember { mutableStateOf("") }
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(Modifier.padding(14.dp)) {
-                Text("Download a video or file", fontWeight = FontWeight.SemiBold)
-                Text("Paste a link, or browse: every download in UDM's browser comes here.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = text, onValueChange = { text = it }, singleLine = true,
-                    placeholder = { Text("Paste a link…") }, modifier = Modifier.fillMaxWidth().testTag("home_link"),
-                    trailingIcon = {
-                        IconButton(onClick = {
-                            val clip = getSystemService(ClipboardManager::class.java).primaryClip
-                            if (clip != null && clip.itemCount > 0) text = clip.getItemAt(0).coerceToText(this@MainActivity).toString()
-                        }) { Icon(Icons.Filled.ContentPaste, "Paste") }
-                    },
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = { BrowserActivity.open(this@MainActivity) }, modifier = Modifier.weight(1f).testTag("open_browser")) {
-                        Icon(Icons.Filled.Language, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Browser")
+    private fun JobCard(j: Job, modifier: Modifier = Modifier) {
+        val prog by animateFloatAsState(j.progress.coerceIn(0f, 1f), label = "p")
+        val (label, color) = when (j.status) {
+            Status.QUEUED -> "Waiting" to MaterialTheme.colorScheme.onSurfaceVariant
+            Status.RUNNING -> listOfNotNull("${(j.progress * 100).toInt()}%",
+                if (j.kind == "file" && j.sizeBytes > 0) "${bytes(j.doneBytes).ifEmpty { "0 B" }} of ${bytes(j.sizeBytes)}" else null,
+                j.speed.ifEmpty { null }).joinToString(" · ") to UdmBlue
+            Status.PAUSED -> (if (j.kind == "file" && j.sizeBytes > 0) "Paused · ${bytes(j.doneBytes).ifEmpty { "0 B" }} of ${bytes(j.sizeBytes)}"
+                else "Paused · ${(j.progress * 100).toInt()}%") to UdmAmber
+            Status.DONE -> listOf(j.choiceLabel, bytes(j.sizeBytes)).filter { it.isNotEmpty() }.joinToString(" · ") to UdmGreen
+            Status.ERROR -> (j.error ?: "Failed") to UdmRed
+        }
+        Surface(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface,
+            onClick = { if (j.status == Status.DONE) open(j) }) {
+            Column(Modifier.padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(width = 84.dp, height = 56.dp).clip(RoundedCornerShape(14.dp))
+                        .background(Brush.linearGradient(listOf(UdmBlue.copy(.20f), UdmViolet.copy(.20f)))), contentAlignment = Alignment.Center) {
+                        if (j.thumbnail != null) AsyncImage(j.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        else Icon(when {
+                            j.audio != null -> Icons.Filled.MusicNote
+                            j.kind == "recording" -> Icons.Filled.Videocam
+                            j.choiceLabel == "Picture" -> Icons.Filled.Image
+                            j.kind == "file" -> Icons.Filled.InsertDriveFile
+                            else -> Icons.Filled.Movie
+                        }, null, tint = UdmBlue)
+                        if (j.status == Status.DONE) Box(Modifier.align(Alignment.BottomEnd).padding(4.dp).size(18.dp).clip(CircleShape).background(UdmGreen),
+                            contentAlignment = Alignment.Center) { Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(12.dp)) }
                     }
-                    Button(
-                        onClick = {
-                            val u = findUrl(text)
-                            if (u != null) { startActivity(PanelActivity.forUrl(this@MainActivity, u)); text = "" }
-                            else if (text.isNotBlank()) { BrowserActivity.open(this@MainActivity, "https://www.google.com/search?q=" + Uri.encode(text)); text = "" }
-                        },
-                        enabled = text.isNotBlank(), modifier = Modifier.weight(1f),
-                    ) { Text(if (findUrl(text) != null || text.isBlank()) "Find video" else "Search") }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun BubbleCard() {
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Row(Modifier.clickable { setBubble(!bubbleOn) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Floating bubble", fontWeight = FontWeight.SemiBold)
-                    Text("Stays over every app. Copy a video link anywhere, tap the bubble, pick a quality.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.width(10.dp))
-                Switch(checked = bubbleOn, onCheckedChange = { setBubble(it) }, modifier = Modifier.testTag("bubble_switch"))
-            }
-        }
-    }
-
-    @Composable
-    private fun FirefoxCard() {
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(Modifier.padding(14.dp)) {
-                Row(Modifier.clickable { setFirefox(!firefoxOn) }, verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Catch Firefox downloads", fontWeight = FontWeight.SemiBold)
-                        Text("With the UDM add-on in Firefox for Android, its downloads and videos go to UDM, like on a computer.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(j.fileName ?: j.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
+                            style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.height(3.dp))
+                        Text(label, color = color, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        j.album?.let { Text("📁 $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Switch(checked = firefoxOn, onCheckedChange = { setFirefox(it) }, modifier = Modifier.testTag("firefox_switch"))
                 }
-                if (firefoxOn) TextButton(onClick = {
-                    val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://addons.mozilla.org/android/addon/udm-download-manager/"))
-                        .setPackage("org.mozilla.firefox")
+                if (j.status != Status.DONE && j.status != Status.ERROR) {
+                    Spacer(Modifier.height(10.dp))
+                    if (j.status == Status.RUNNING && j.progress <= 0f)
+                        LinearProgressIndicator(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)), color = UdmBlue)
+                    else LinearProgressIndicator(progress = { prog }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                        color = if (j.status == Status.PAUSED) UdmAmber else UdmBlue, trackColor = MaterialTheme.colorScheme.surfaceVariant)
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
+                    val ctx = this@MainActivity
+                    when (j.status) {
+                        Status.RUNNING, Status.QUEUED -> {
+                            SmallAction(Icons.Filled.Pause, "Pause") { DownloadService.send(ctx, DownloadService.ACTION_PAUSE, j.id) }
+                            SmallAction(Icons.Filled.Close, "Cancel") { DownloadService.send(ctx, DownloadService.ACTION_CANCEL, j.id) }
+                        }
+                        Status.PAUSED -> {
+                            SmallAction(Icons.Filled.PlayArrow, "Resume") { DownloadService.send(ctx, DownloadService.ACTION_RESUME, j.id) }
+                            SmallAction(Icons.Filled.Close, "Cancel") { DownloadService.send(ctx, DownloadService.ACTION_CANCEL, j.id) }
+                        }
+                        Status.ERROR -> {
+                            SmallAction(Icons.Filled.Refresh, "Retry") { DownloadService.send(ctx, DownloadService.ACTION_RESUME, j.id) }
+                            SmallAction(Icons.Filled.Delete, "Remove") { DownloadService.send(ctx, DownloadService.ACTION_CANCEL, j.id) }
+                        }
+                        Status.DONE -> {
+                            SmallAction(Icons.Filled.PlayArrow, "Open") { open(j) }
+                            SmallAction(Icons.Filled.Share, "Share") { share(j) }
+                            SmallAction(Icons.Filled.Delete, "Remove from list") { Jobs.remove(j.id) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SmallAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+        TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 10.dp)) {
+            Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(label, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+
+    // ---------- Settings ----------
+
+    @Composable
+    private fun SettingsTab() {
+        val uri = LocalUriHandler.current
+        Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            Text("Settings", fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
+            Group("Download from any app") {
+                SwitchRow(Icons.Filled.TouchApp, "Floating ball", "AssistiveTouch-style ball over every app", bubbleOn,
+                    Modifier.testTag("bubble_switch")) { setBubble(it) }
+                SwitchRow(Icons.Filled.Public, "Catch Firefox downloads", "With the UDM add-on in Firefox for Android", firefoxOn,
+                    Modifier.testTag("firefox_switch")) { setFirefox(it) }
+                if (firefoxOn) LinkRow(Icons.AutoMirrored.Filled.OpenInNew, "Get the add-on in Firefox") {
+                    val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://addons.mozilla.org/android/addon/udm-download-manager/")).setPackage("org.mozilla.firefox")
                     try { startActivity(i) } catch (_: ActivityNotFoundException) {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=org.mozilla.firefox")))
                     }
-                }) { Text("Get the add-on in Firefox") }
+                }
+                LinkRow(Icons.Filled.FiberManualRecord, "Record the screen", "For your own videos that have no link") { Recording.start(this@MainActivity) }
             }
+            Group("Updates") {
+                LinkRow(Icons.Filled.SystemUpdate, "Check for updates", "You have ${BuildConfig.VERSION_NAME}") { checkNow() }
+                LinkRow(Icons.Filled.Bolt, "Update video engine", "Keeps sites working (also automatic, weekly)") { updateEngine() }
+            }
+            Group("About") {
+                LinkRow(Icons.Outlined.Info, "About UDM", "Version ${BuildConfig.VERSION_NAME}") { showAbout = true }
+                LinkRow(Icons.Outlined.Gavel, "Terms of use") { uri.openUri(REPO_FILES + "TERMS.md") }
+                LinkRow(Icons.Outlined.Lock, "Privacy policy", "UDM collects nothing") { uri.openUri(REPO_FILES + "PRIVACY.md") }
+                LinkRow(Icons.Filled.Code, "Open source (GPL-3.0)") { uri.openUri(REPO_FILES + "LICENSE") }
+            }
+            Text("Only download content you own or have permission to save.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         }
     }
 
     @Composable
-    private fun JobCard(j: Job) {
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.clickable(enabled = j.status == Status.DONE) { open(j) }) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(width = 76.dp, height = 48.dp).clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                    if (j.thumbnail != null) AsyncImage(j.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    else Icon(if (j.audio != null) Icons.Filled.MusicNote else if (j.kind == "recording") Icons.Filled.Videocam else Icons.Filled.Download, null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(j.fileName ?: j.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(4.dp))
-                    val (label, color) = when (j.status) {
-                        Status.QUEUED -> "Waiting" to MaterialTheme.colorScheme.onSurfaceVariant
-                        Status.RUNNING -> listOfNotNull("${(j.progress * 100).toInt()}%",
-                            if (j.kind == "file" && j.sizeBytes > 0) "${bytes(j.doneBytes).ifEmpty { "0 B" }} of ${bytes(j.sizeBytes)}" else null,
-                            j.speed.ifEmpty { null }).joinToString(" · ") to UdmBlue
-                        Status.PAUSED -> (if (j.kind == "file" && j.sizeBytes > 0) "Paused · ${bytes(j.doneBytes).ifEmpty { "0 B" }} of ${bytes(j.sizeBytes)}"
-                            else "Paused · ${(j.progress * 100).toInt()}%") to UdmAmber
-                        Status.DONE -> listOf(j.choiceLabel, bytes(j.sizeBytes)).filter { it.isNotEmpty() }.joinToString(" · ") to UdmGreen
-                        Status.ERROR -> (j.error ?: "Failed") to UdmRed
-                    }
-                    Text(label, color = color, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (j.status == Status.RUNNING || j.status == Status.PAUSED || j.status == Status.QUEUED) {
-                        Spacer(Modifier.height(6.dp))
-                        if (j.status == Status.RUNNING && j.progress <= 0f) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        else LinearProgressIndicator(progress = { j.progress }, modifier = Modifier.fillMaxWidth(),
-                            color = if (j.status == Status.PAUSED) UdmAmber else UdmBlue)
-                    }
-                }
-                Spacer(Modifier.width(4.dp))
-                when (j.status) {
-                    Status.RUNNING, Status.QUEUED -> {
-                        IconButton(onClick = { DownloadService.send(this@MainActivity, DownloadService.ACTION_PAUSE, j.id) }) { Icon(Icons.Filled.Pause, "Pause") }
-                        IconButton(onClick = { DownloadService.send(this@MainActivity, DownloadService.ACTION_CANCEL, j.id) }) { Icon(Icons.Filled.Close, "Cancel") }
-                    }
-                    Status.PAUSED -> {
-                        IconButton(onClick = { DownloadService.send(this@MainActivity, DownloadService.ACTION_RESUME, j.id) }) { Icon(Icons.Filled.PlayArrow, "Resume") }
-                        IconButton(onClick = { DownloadService.send(this@MainActivity, DownloadService.ACTION_CANCEL, j.id) }) { Icon(Icons.Filled.Close, "Cancel") }
-                    }
-                    Status.ERROR -> {
-                        IconButton(onClick = { DownloadService.send(this@MainActivity, DownloadService.ACTION_RESUME, j.id) }) { Icon(Icons.Filled.Refresh, "Retry") }
-                        IconButton(onClick = { DownloadService.send(this@MainActivity, DownloadService.ACTION_CANCEL, j.id) }) { Icon(Icons.Filled.Delete, "Remove") }
-                    }
-                    Status.DONE -> {
-                        IconButton(onClick = { open(j) }) { Icon(Icons.Filled.FolderOpen, "Open") }
-                        IconButton(onClick = { share(j) }) { Icon(Icons.Filled.Share, "Share") }
-                    }
-                }
-            }
+    private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = UdmBlue,
+            modifier = Modifier.padding(start = 24.dp, top = 18.dp, bottom = 8.dp))
+        Surface(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface) {
+            Column(content = content)
         }
+    }
+
+    @Composable
+    private fun SwitchRow(icon: ImageVector, title: String, sub: String, on: Boolean, modifier: Modifier = Modifier, change: (Boolean) -> Unit) {
+        Row(Modifier.fillMaxWidth().clickable { change(!on) }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            RowIcon(icon)
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Medium)
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = on, onCheckedChange = change, modifier = modifier,
+                colors = SwitchDefaults.colors(checkedTrackColor = UdmBlue))
+        }
+    }
+
+    @Composable
+    private fun LinkRow(icon: ImageVector, title: String, sub: String? = null, onClick: () -> Unit) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            RowIcon(icon)
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Medium)
+                if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+
+    @Composable
+    private fun RowIcon(icon: ImageVector) {
+        Box(Modifier.padding(end = 14.dp).size(38.dp).clip(RoundedCornerShape(12.dp)).background(UdmBlue.copy(alpha = .12f)),
+            contentAlignment = Alignment.Center) { Icon(icon, null, tint = UdmBlue, modifier = Modifier.size(20.dp)) }
     }
 }

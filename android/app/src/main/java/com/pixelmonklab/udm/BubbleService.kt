@@ -55,7 +55,7 @@ class BubbleService : Service() {
     }
 
     private lateinit var wm: WindowManager
-    private var bubble: BubbleView? = null
+    private var bubble: AssistiveBall? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var closeTarget: CloseView? = null
     private var server: LocalServer? = null
@@ -104,7 +104,7 @@ class BubbleService : Service() {
     private fun sync() {
         val wantBubble = Prefs.bubble(this) && canDraw(this)
         if (wantBubble && bubble == null) showBubble()
-        if (!wantBubble && bubble != null) { runCatching { wm.removeView(bubble) }; bubble = null }
+        if (!wantBubble && bubble != null) { runCatching { wm.removeView(bubble) }; bubble = null; idle.removeCallbacks(tuck) }
         if (Prefs.firefox(this)) { if (server == null) server = LocalServer(applicationContext).also { it.start() } }
         else { server?.stop(); server = null }
         if (bubble == null && server == null) { stopSelf(); return }
@@ -126,22 +126,57 @@ class BubbleService : Service() {
         PixelFormat.TRANSLUCENT,
     ).apply { gravity = Gravity.TOP or Gravity.START }
 
+    // ---------- the AssistiveTouch-style ball ----------
+
+    private val idle = android.os.Handler(android.os.Looper.getMainLooper())
+    private var tucked = false
+    private val tuck = Runnable { setTucked(true) }
+
+    /** After a few seconds without touch the ball fades and slides half into the screen edge, like AssistiveTouch. */
+    private fun setTucked(t: Boolean) {
+        val v = bubble ?: return
+        val lp = bubbleParams ?: return
+        if (menu != null) return
+        tucked = t
+        val screenW = resources.displayMetrics.widthPixels
+        val left = lp.x + v.width / 2 < screenW / 2
+        val target = when {
+            !t -> if (left) dp(4) else screenW - v.width - dp(4)
+            left -> -v.width / 3
+            else -> screenW - v.width * 2 / 3
+        }
+        v.animate().alpha(if (t) 0.45f else 1f).setDuration(250).start()
+        ValueAnimator.ofInt(lp.x, target).apply {
+            duration = 250; interpolator = DecelerateInterpolator()
+            addUpdateListener { lp.x = it.animatedValue as Int; runCatching { wm.updateViewLayout(v, lp) } }
+            start()
+        }
+    }
+
+    private fun wake() {
+        idle.removeCallbacks(tuck)
+        if (tucked) setTucked(false)
+        idle.postDelayed(tuck, 3000)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun showBubble() {
-        val size = dp(58)
+        val size = dp(56)
         val screenW = resources.displayMetrics.widthPixels
         val (sx, sy) = Prefs.bubblePos(this)
         val lp = overlayParams(size, size).apply {
-            x = if (sx < 0) screenW - size - dp(6) else sx
+            x = if (sx < 0) screenW - size - dp(4) else sx
             y = sy
         }
-        val v = BubbleView(this)
-        v.contentDescription = "UDM: download copied link"
+        val v = AssistiveBall(this)
+        v.contentDescription = "UDM menu"
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var dragging = false
         v.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    idle.removeCallbacks(tuck)
+                    v.alpha = 1f
                     downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y; dragging = false
                     v.pressed(true); true
                 }
@@ -162,10 +197,10 @@ class BubbleService : Service() {
                         hideClose()
                         if (close) {
                             Prefs.setBubble(this, false); sync()
-                        } else snapToEdge(v, lp)
+                        } else { tucked = false; snapToEdge(v, lp); idle.postDelayed(tuck, 3000) }
                     } else if (e.actionMasked == MotionEvent.ACTION_UP) {
                         v.performClick()
-                        openPanel()
+                        onBallTap()
                     }
                     true
                 }
@@ -174,19 +209,19 @@ class BubbleService : Service() {
         }
         wm.addView(v, lp)
         bubble = v; bubbleParams = lp
+        idle.postDelayed(tuck, 3000)
     }
 
-    private fun openPanel() {
-        // While recording, the bubble is the Stop button.
-        if (Recording.since.value != null) { Recording.stop(this); return }
-        // Apps allowed to draw over other apps may open a screen from the background.
-        startActivity(PanelActivity.fromClipboard(this))
+    private fun onBallTap() {
+        // While recording, the ball is the Stop button.
+        if (Recording.since.value != null) { Recording.stop(this); wake(); return }
+        showMenu()
     }
 
     private fun snapToEdge(v: View, lp: WindowManager.LayoutParams) {
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
-        val target = if (lp.x + v.width / 2 < screenW / 2) dp(6) else screenW - v.width - dp(6)
+        val target = if (lp.x + v.width / 2 < screenW / 2) dp(4) else screenW - v.width - dp(4)
         lp.y = lp.y.coerceIn(dp(40), screenH - v.height - dp(80))
         ValueAnimator.ofInt(lp.x, target).apply {
             duration = 220; interpolator = DecelerateInterpolator()
@@ -194,6 +229,94 @@ class BubbleService : Service() {
             start()
         }
         Prefs.setBubblePos(this, target, lp.y)
+    }
+
+    // ---------- the menu that opens from the ball ----------
+
+    private var menu: View? = null
+
+    private fun showMenu() {
+        if (menu != null) { hideMenu(); return }
+        bubble?.visibility = View.INVISIBLE
+        val d = resources.displayMetrics.density
+        val root = android.widget.FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#59000000"))
+            setOnClickListener { hideMenu() }
+        }
+        val panel = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 30 * d; setColor(Color.parseColor("#E61C1D22"))
+            }
+            setPadding((14 * d).toInt(), (16 * d).toInt(), (14 * d).toInt(), (14 * d).toInt())
+            isClickable = true   // taps on the panel don't close it
+        }
+        val active = Jobs.all.value.filter { it.status == Status.RUNNING || it.status == Status.QUEUED }
+        panel.addView(android.widget.TextView(this).apply {
+            text = if (active.isEmpty()) "UDM" else "${active.size} downloading · ${(active.map { it.progress }.average() * 100).toInt()}%"
+            setTextColor(Color.parseColor("#CCFFFFFF")); textSize = 13f
+            setPadding(0, 0, 0, (10 * d).toInt())
+        })
+        val recording = Recording.since.value != null
+        val items = listOf(
+            Triple(R.drawable.ic_m_link, "Download\ncopied link") { startActivity(PanelActivity.fromClipboard(this)) },
+            Triple(if (recording) R.drawable.ic_m_stop else R.drawable.ic_m_record, if (recording) "Stop\nrecording" else "Record\nscreen") {
+                if (recording) Recording.stop(this) else Recording.start(this) },
+            Triple(R.drawable.ic_m_globe, "Browser") { BrowserActivity.open(this) },
+            Triple(R.drawable.ic_m_list, "Downloads") {
+                startActivity(Intent(this, MainActivity::class.java).putExtra("udm_tab", 1)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) },
+            Triple(R.drawable.ic_udm_mono, "Open UDM") {
+                startActivity(Intent(this, MainActivity::class.java).putExtra("udm_tab", 0)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) },
+            Triple(R.drawable.ic_m_close, "Hide ball") { Prefs.setBubble(this, false); hideMenu(); sync() },
+        )
+        val grid = android.widget.GridLayout(this).apply { columnCount = 3 }
+        items.forEach { (icon, label, action) ->
+            val cell = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding((6 * d).toInt(), (6 * d).toInt(), (6 * d).toInt(), (6 * d).toInt())
+                minimumWidth = (84 * d).toInt()
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(Color.parseColor("#33FFFFFF")), null,
+                    android.graphics.drawable.GradientDrawable().apply { cornerRadius = 18 * d; setColor(Color.WHITE) })
+                setOnClickListener { hideMenu(); action() }
+                contentDescription = label.replace("\n", " ")
+            }
+            cell.addView(android.widget.ImageView(this).apply {
+                setImageResource(icon)
+                val pad = (13 * d).toInt(); setPadding(pad, pad, pad, pad)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.parseColor(if (icon == R.drawable.ic_m_stop || icon == R.drawable.ic_m_record) "#E5484D" else "#2E3035"))
+                }
+            }, android.widget.LinearLayout.LayoutParams((52 * d).toInt(), (52 * d).toInt()))
+            cell.addView(android.widget.TextView(this).apply {
+                text = label; setTextColor(Color.WHITE); textSize = 11.5f; gravity = Gravity.CENTER
+                setPadding(0, (6 * d).toInt(), 0, 0); maxLines = 2
+            })
+            grid.addView(cell)
+        }
+        panel.addView(grid)
+        root.addView(panel, android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        val lp = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        panel.scaleX = 0.85f; panel.scaleY = 0.85f; panel.alpha = 0f
+        root.alpha = 0f
+        runCatching { wm.addView(root, lp) }.onFailure { bubble?.visibility = View.VISIBLE; return }
+        menu = root
+        root.animate().alpha(1f).setDuration(160).start()
+        panel.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(200).setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
+    }
+
+    private fun hideMenu() {
+        val m = menu ?: return
+        menu = null
+        m.animate().alpha(0f).setDuration(120).withEndAction { runCatching { wm.removeView(m) } }.start()
+        bubble?.visibility = View.VISIBLE
+        wake()
     }
 
     private fun showClose() {
@@ -220,6 +343,8 @@ class BubbleService : Service() {
     override fun onDestroy() {
         server?.stop()
         scope.cancel()
+        idle.removeCallbacksAndMessages(null)
+        menu?.let { runCatching { wm.removeView(it) } }; menu = null
         hideClose()
         bubble?.let { runCatching { wm.removeView(it) } }
         bubble = null
@@ -227,59 +352,56 @@ class BubbleService : Service() {
     }
 }
 
-/** Round bubble with the UDM arrow and a progress ring while downloads run. */
-private class BubbleView(ctx: Context) : View(ctx) {
-    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#2F7DF6") }
-    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#40000000") }
-    private val ringBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = Color.parseColor("#55FFFFFF"); strokeWidth = 5 * resources.displayMetrics.density
+/**
+ * The ball, drawn like iOS AssistiveTouch: a see-through dark rounded square with soft white rings.
+ * While downloading, a blue progress ring runs around it; while recording, the middle turns into a red Stop button.
+ */
+private class AssistiveBall(ctx: Context) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#B31C1D22") }
+    private val ring1 = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#33FFFFFF") }
+    private val ring2 = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#66FFFFFF") }
+    private val core = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F2FFFFFF") }
+    private val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E5484D") }
+    private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 3 * d; strokeCap = Paint.Cap.ROUND; color = Color.parseColor("#4DA3FF")
     }
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = Color.WHITE; strokeCap = Paint.Cap.ROUND
-        strokeWidth = 5 * resources.displayMetrics.density
-    }
-    private val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#22B573") }
+    private val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#2F7DF6") }
     private val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; textAlign = Paint.Align.CENTER; textSize = 11 * resources.displayMetrics.density
-        isFakeBoldText = true
+        color = Color.WHITE; textAlign = Paint.Align.CENTER; textSize = 10 * d; isFakeBoldText = true
     }
-    private val icon: Drawable? = ContextCompat.getDrawable(ctx, R.drawable.ic_udm_mono)
+    private val box = RectF()
     private var progress = -1f
     private var count = 0
-    private var down = false
-    private val oval = RectF()
+    private var recording = false
 
     fun setProgress(p: Float, n: Int) { progress = p; count = n; invalidate() }
-    private var recording = false
     fun setRecording(r: Boolean) { recording = r; invalidate() }
-    private val stopSquare = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-    fun pressed(p: Boolean) { down = p; alpha = if (p) 0.8f else 1f; invalidate() }
+    fun pressed(p: Boolean) { animate().scaleX(if (p) 0.92f else 1f).scaleY(if (p) 0.92f else 1f).setDuration(90).start() }
 
     override fun performClick(): Boolean { super.performClick(); return true }
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
-        val r = minOf(w, h) / 2f - 3 * resources.displayMetrics.density
-        c.drawCircle(w / 2, h / 2 + 2, r, shadow)
+        val cx = w / 2; val cy = h / 2
+        box.set(2 * d, 2 * d, w - 2 * d, h - 2 * d)
+        c.drawRoundRect(box, w * 0.28f, w * 0.28f, body)
+        val r = w * 0.36f
+        c.drawCircle(cx, cy, r, ring1)
+        c.drawCircle(cx, cy, r * 0.78f, ring2)
         if (recording) {
-            bg.color = Color.parseColor("#E5484D")
-            c.drawCircle(w / 2, h / 2, r, bg)
-            val q = r * 0.32f
-            c.drawRoundRect(w / 2 - q, h / 2 - q, w / 2 + q, h / 2 + q, q / 3, q / 3, stopSquare)
+            c.drawCircle(cx, cy, r * 0.56f, red)
+            val q = r * 0.22f
+            c.drawRoundRect(cx - q, cy - q, cx + q, cy + q, q / 3, q / 3, white)
             return
         }
-        bg.color = Color.parseColor("#2F7DF6")
-        c.drawCircle(w / 2, h / 2, r, bg)
-        val inset = r * 0.45f
-        icon?.setBounds((w / 2 - inset).toInt(), (h / 2 - inset).toInt(), (w / 2 + inset).toInt(), (h / 2 + inset).toInt())
-        icon?.draw(c)
+        c.drawCircle(cx, cy, r * 0.56f, core)
         if (progress >= 0f) {
-            val pad = ring.strokeWidth
-            oval.set(w / 2 - r + pad, h / 2 - r + pad, w / 2 + r - pad, h / 2 + r - pad)
-            c.drawArc(oval, 0f, 360f, false, ringBg)
-            c.drawArc(oval, -90f, 360f * progress.coerceIn(0.02f, 1f), false, ring)
+            box.set(cx - r, cy - r, cx + r, cy + r)
+            c.drawArc(box, -90f, 360f * progress.coerceIn(0.03f, 1f), false, arc)
             if (count > 1) {
-                val br = 9 * resources.displayMetrics.density
+                val br = 8 * d
                 c.drawCircle(w - br, br, br, badge)
                 c.drawText(count.toString(), w - br, br + badgeText.textSize / 3, badgeText)
             }
