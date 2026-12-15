@@ -186,6 +186,21 @@ else
   echo "FAIL no screen recording saved"; fail=1; log
 fi
 
+echo "== 8. Lists: a Pinterest board and a YouTube playlist (read only)"
+BOARD="https://www.pinterest.com/wholefoods/edible-celebrations/"
+adb shell am start -n $PKG/.PanelActivity --es udm_url "$BOARD"
+sleep 30
+shot 12-board-list
+# only the list is read (no third-party pictures are downloaded in tests)
+adb shell cat /sdcard/ui.xml | grep -q "of 13 selected\|of 1[0-9] selected" && echo "OK whole Pinterest board listed with tick boxes" || { echo "FAIL board list"; fail=1; log; }
+adb shell am start -n $PKG/.PanelActivity --es udm_url "https://www.youtube.com/playlist?list=PLBB231211A4F62143"
+sleep 30
+shot 13-playlist-list
+adb shell "am start -n $PKG/.PanelActivity --es udm_url 'https://www.youtube.com/watch?v=Iu4ja4yVgzs&list=PLBB231211A4F62143'"
+sleep 25
+shot 14-video-in-playlist
+adb shell cat /sdcard/ui.xml | grep -qi "the whole playlist" && echo "OK single video offers the whole playlist" || echo "CHECK whole-playlist button (YouTube may block this machine)"
+
 echo "== log"
 log
 exit $fail
