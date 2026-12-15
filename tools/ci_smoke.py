@@ -192,6 +192,21 @@ def main():
     print(("PASS " if jv.get("status") == "done" else "WARN ") + "YouTube video:", jv.get("status"),
           jv.get("filename"), (jv.get("error") or "")[:300], flush=True)
 
+    # 2b. a public Pinterest board is read completely: every pin, with the full-size picture address.
+    #     (Only the list is read; downloading boards is tested with UDM's own files in tools/test_lists.py.)
+    info = call("/api/info", {"url": "https://www.pinterest.com/wholefoods/edible-celebrations/"}, timeout=90)
+    lst = info.get("list") or {}
+    if lst.get("count"):
+        check("Pinterest board listed", lst["count"] >= 10 and all(x["url"].startswith("https://") for x in lst["items"]),
+              f"{lst['count']} pins: {lst.get('pictures')} pictures, {lst.get('videos')} videos")
+    else:
+        print("WARN Pinterest board couldn't be read from this machine:", info.get("error"), flush=True)
+
+    # 2c. a YouTube playlist is listed with all its videos (warning only)
+    pl = call("/api/info", {"url": "https://www.youtube.com/playlist?list=PLBB231211A4F62143"}, timeout=90)
+    print(("PASS " if (pl.get("list") or {}).get("count", 0) >= 20 else "WARN ") + "YouTube playlist listed:",
+          (pl.get("list") or {}).get("count"), pl.get("error") or "", flush=True)
+
     # 3. quit in the middle of a download, start again -> it continues by itself
     big = call("/api/fetch", {"url": BIG, "connections": 8, "source": "app"}).get("job_id")
     for _ in range(120):

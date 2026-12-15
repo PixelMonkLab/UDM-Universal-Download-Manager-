@@ -56,6 +56,16 @@
   Keep "Plays in QuickTime" ticked so videos open in QuickTime
   and Preview.
 
+  WHOLE PLAYLIST / COMPLETE PINTEREST BOARD
+  Paste the link of a YouTube playlist or a Pinterest board and
+  click Fetch. UDM lists every video (and every picture pin).
+  All are ticked - untick what you don't want, or use the
+  "Only videos / Only pictures" filter. Choose one quality for
+  all videos, then click "Download N items". Everything is saved
+  in a folder named after the playlist / board (pictures in full
+  size). Opened a single video from a playlist? Click "show the
+  whole playlist".
+
 
 --------------------------------------------------------------
  DOWNLOAD MANAGER (like IDM) - any file, not just videos

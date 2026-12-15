@@ -35,6 +35,8 @@ data class Job(
     val cookie: String? = null,
     val userAgent: String? = null,
     val doneBytes: Long = 0,
+    /** saved in its own folder / Gallery album (playlist or Pinterest board name) */
+    val album: String? = null,
 ) {
     val active get() = status == Status.QUEUED || status == Status.RUNNING
 
@@ -45,7 +47,7 @@ data class Job(
         put("error", error); put("fileName", fileName); put("contentUri", contentUri)
         put("mime", mime); put("created", created)
         put("kind", kind); put("referer", referer); put("cookie", cookie); put("userAgent", userAgent)
-        put("doneBytes", doneBytes)
+        put("doneBytes", doneBytes); put("album", album)
     }
 
     companion object {
@@ -60,7 +62,7 @@ data class Job(
             mime = o.optStringOrNull("mime"), created = o.optLong("created"),
             kind = o.optString("kind", "video"), referer = o.optStringOrNull("referer"),
             cookie = o.optStringOrNull("cookie"), userAgent = o.optStringOrNull("userAgent"),
-            doneBytes = o.optLong("doneBytes"),
+            doneBytes = o.optLong("doneBytes"), album = o.optStringOrNull("album"),
         )
     }
 }

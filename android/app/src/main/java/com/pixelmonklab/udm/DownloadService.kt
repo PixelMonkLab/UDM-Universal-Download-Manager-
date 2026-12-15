@@ -163,7 +163,7 @@ class DownloadService : Service() {
             }
             Jobs.edit(id) { it.copy(speed = "Saving…") }
             val size = file.length()
-            val saved = Saver.publish(this, file)
+            val saved = Saver.publish(this, file, job.album)
             dir.deleteRecursively()
             Jobs.edit(id) {
                 it.copy(status = Status.DONE, progress = 1f, speed = "", etaSec = -1,
@@ -261,6 +261,20 @@ class DownloadService : Service() {
     }
 
     private fun doneNote(j: Job) {
+        if (j.album != null) {
+            // one notification for a whole playlist / board instead of one per item
+            val all = Jobs.all.value.filter { it.album == j.album }
+            val done = all.count { it.status == Status.DONE }
+            val n = NotificationCompat.Builder(this, Notify.CH_DONE)
+                .setSmallIcon(R.drawable.ic_udm_mono)
+                .setContentTitle(j.album)
+                .setContentText(if (done >= all.size) "All $done items downloaded" else "$done of ${all.size} downloaded")
+                .setOnlyAlertOnce(true).setAutoCancel(true)
+                .setContentIntent(Notify.openApp(this))
+                .build()
+            runCatching { getSystemService(NotificationManager::class.java).notify(("album:" + j.album).hashCode(), n) }
+            return
+        }
         val open = Notify.openFile(this, j)?.let {
             PendingIntent.getActivity(this, j.id.hashCode(), it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         } ?: Notify.openApp(this)

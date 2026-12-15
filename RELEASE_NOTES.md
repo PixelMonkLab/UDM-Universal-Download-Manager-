@@ -1,6 +1,13 @@
-## UDM – Universal **Download** Manager · v1.1.3 Beta
+## UDM – Universal **Download** Manager · v1.1.4 Beta
 
-### 🆕 What's new in 1.1.3
+### 🆕 What's new in 1.1.4
+- 📋 **Download a whole playlist in one go:** paste a YouTube playlist (or a channel, a Vimeo showcase …) and UDM lists every video with its length. Tick the ones you want (all are ticked), choose one quality for all (or Audio MP3), click **Download N items**. Saved in a folder named after the playlist, numbered in playlist order if you like.
+- 📌 **Download a complete Pinterest board:** paste the board's link and get every pin – videos *and* pictures. Pictures are saved in their **full original size**. Filter *Only videos / Only pictures*, everything lands in a folder named after the board.
+- A single YouTube video that you opened from a playlist offers **"show the whole playlist"**.
+- 📱 Android: the same lists in the "Download with UDM" panel (bubble, Share → UDM, browser); boards and playlists get their own Gallery album; single Pinterest picture pins can be downloaded too; one notification per board/playlist instead of one per item.
+- 🐞 Fixed: two downloads with the same file name at the same time could get in each other's way (one failed). Now the second one is saved as "name (2)".
+
+### What was new in 1.1.3
 - 📱 **NEW: UDM for Android** – a real phone app with the same download engine as desktop UDM (no computer needed):
   - **Floating UDM bubble over every app**, like a screen recorder's bubble. Copy a video's link in Instagram, YouTube, TikTok, Facebook, X or any app, tap the bubble, and the **"Download with UDM" panel** opens right over the app with the video's name, length and **quality list** (1080p · 720p · Audio MP3 …).
   - **Share → UDM** from any app, **"Open with UDM"** for file links, and a **Quick Settings tile** ("UDM download").
