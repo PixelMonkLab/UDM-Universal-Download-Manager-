@@ -1,0 +1,13 @@
+name: Probe lists (temporary)
+on:
+  push:
+    branches: [playlists-boards]
+    paths: ["tools/probe_lists.py", ".github/workflows/probe-lists.yml"]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q -U yt-dlp && python tools/probe_lists.py
