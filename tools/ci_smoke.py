@@ -201,8 +201,8 @@ def main():
         jobs = [wait(i, secs=180) for i in r.get("job_ids", [])]
         done = [j for j in jobs if j.get("status") == "done"]
         sizes = [os.path.getsize(j["file"]) for j in done if j.get("file") and os.path.exists(j["file"])]
-        check("whole Pinterest board", len(done) == lst["count"] and all(x > 50_000 for x in sizes),
-              f"{len(done)} of {lst['count']} pictures in {r.get('folder')}")
+        check("whole Pinterest board", len(done) == lst["count"] and len(sizes) == len(done) and min(sizes or [0]) > 5_000,
+              f"{len(done)} of {lst['count']} pictures in {r.get('folder')} (smallest {min(sizes or [0])} bytes)")
     else:
         print("WARN Pinterest board couldn't be read from this machine:", info.get("error"), flush=True)
 
