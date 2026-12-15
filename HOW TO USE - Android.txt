@@ -28,6 +28,13 @@ DOWNLOAD A VIDEO FROM ANY APP - 4 WAYS
      - When a page has a video, a blue "Download this video" button appears.
      - Long-press a link: "Find video at this link" or "Download this file with UDM".
 
+WHOLE PLAYLIST / COMPLETE PINTEREST BOARD
+  Share or copy the link of a YouTube playlist or a Pinterest board and open it in UDM
+  (bubble, Share -> UDM, or paste). The panel lists every video and picture pin - all
+  ticked. Untick what you don't want (or "Videos" / "Pictures"), pick one quality,
+  tap "Download N items". They go into a Gallery album named after the playlist / board;
+  pictures in full size. A single video from a playlist offers "show the whole playlist".
+
 VIDEOS THAT NEED AN ACCOUNT (Instagram stories, private posts, Facebook, X ...)
   If UDM says the site wants you to be logged in: tap "Log in". UDM's browser opens -
   log in to the site there once. From then on UDM uses that login for downloads.

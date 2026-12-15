@@ -318,6 +318,9 @@ class PanelActivity : ComponentActivity() {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
             }
+            Engine.playlistOf(s.url)?.let { pl ->
+                TextButton(onClick = { start(pl) }) { Text("Show the whole playlist instead") }
+            }
             RecordInstead()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = { state = PanelState.NeedLink }) { Text("Other link") }
