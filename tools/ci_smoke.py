@@ -69,6 +69,26 @@ def wait(job_id, until=("done", "error", "cancelled"), secs=180):
     return j
 
 
+def port_busy():
+    import socket
+    with socket.socket() as so:
+        so.settimeout(1)
+        return so.connect_ex(("127.0.0.1", 5757)) == 0
+
+
+def stop_running_app(secs=90):
+    """Ask whatever UDM is still running to quit, and wait until port 5757 is free again."""
+    end = time.time() + secs
+    while time.time() < end and port_busy():
+        try:
+            call("/api/quit", {})
+        except Exception:
+            pass
+        time.sleep(3)
+    if port_busy():
+        print("WARN a UDM is still running on port 5757", flush=True)
+
+
 def update_test():
     import hashlib
     import http.server
@@ -133,11 +153,7 @@ def update_test():
     check("restarted version recognised the update", "updated " in log)
     settings = json.load(open(os.path.join(udm, "settings.json"), encoding="utf-8"))
     check("What's new shown (pending note cleared)", "update_pending" not in settings)
-    try:
-        call("/api/quit", {})
-    except Exception:
-        pass
-    time.sleep(5)
+    stop_running_app()
     for k in ("UDM_UPDATE_API", "UDM_UPDATE_ASSET", "UDM_UPDATE_PRETEND"):
         os.environ.pop(k, None)
     srv.shutdown()
@@ -271,7 +287,11 @@ def main():
 
     # 5. screenshot of the window with these downloads, printed so it can be viewed from the log
     out = os.path.join(os.environ.get("RUNNER_TEMP", "."), "smoke.json")
-    subprocess.run([EXE, "--selftest", "--selftest-wait=5000", f"--selftest-out={out}"], timeout=120)
+    stop_running_app()
+    try:
+        subprocess.run([EXE, "--selftest", "--selftest-wait=5000", f"--selftest-out={out}"], timeout=120)
+    except subprocess.TimeoutExpired:
+        print("WARN window screenshot timed out", flush=True)
     shot = out.rsplit(".", 1)[0] + ".png"
     if os.path.exists(shot):
         print("SCREENSHOT-BASE64-BEGIN")
