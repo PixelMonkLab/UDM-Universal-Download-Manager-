@@ -2,6 +2,7 @@
 
 ### 🆕 What's new in 1.1.5
 - 📋 **Playlist** and 📌 **Board** buttons (desktop toolbar and phone Home): one click to download a whole playlist or a complete Pinterest board.
+- 🧩 **Browser add-on too**: new 📋 Playlist and 📌 Pinterest board buttons in the add-on. On a playlist or board page it offers **"Download this whole playlist / board"**; tick the items you want and download them in one go.
 - 🌍 **Playlists from any website**: YouTube, Bilibili (multi-part videos and collections), Vimeo, SoundCloud, channels and more are recognised by themselves. Opened one video of a playlist? Only that one is ticked, and "Select all" gets them all.
 - 💾 **"Save download" window** before a download from your browser starts: choose the folder, name and category, then **Start download** (or **Download later**). It can remember a folder per category. You can switch it off in Options.
 - ✅ **"Download complete" window** with **Open** and **Show in folder**. A whole playlist or board gets just one window at the end.
