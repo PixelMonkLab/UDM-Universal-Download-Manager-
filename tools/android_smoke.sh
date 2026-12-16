@@ -52,8 +52,18 @@ adb shell am start -n $PKG/.MainActivity --ez udm_bubble true
 sleep 12
 shot 01-home
 adb shell input keyevent KEYCODE_HOME
-sleep 3
+sleep 1
 shot 02-bubble-over-home
+sleep 5
+shot 02b-ball-tucked
+# tap the ball (right edge, its saved height) -> the AssistiveTouch menu
+W=$(adb shell wm size | grep -o "[0-9]*x[0-9]*" | tail -1 | cut -dx -f1)
+adb shell input tap $((W - 30)) 470
+sleep 2
+shot 02c-ball-menu
+adb shell input keyevent KEYCODE_BACK
+adb shell input tap 100 300
+sleep 1
 if adb shell dumpsys window windows | grep -q "$PKG.*TYPE_APPLICATION_OVERLAY\|ty=APPLICATION_OVERLAY"; then
   echo "OK bubble window is showing"
 else
@@ -73,9 +83,15 @@ for i in $(seq 1 60); do
 done
 adb shell content query --uri content://media/external/video/media --projection _display_name:relative_path:_size
 if [ $ok = 1 ]; then echo "OK file downloaded into Movies/UDM"; else echo "FAIL file never appeared"; fail=1; log; fi
-adb shell am start -n $PKG/.MainActivity
+adb shell am start -n $PKG/.MainActivity --ei udm_tab 1
 sleep 4
 shot 04-finished-list
+adb shell am start -n $PKG/.MainActivity --ei udm_tab 2
+sleep 3
+shot 04b-settings
+adb shell am start -n $PKG/.MainActivity --ei udm_tab 0
+sleep 3
+shot 04c-home
 
 echo "== 3. Video site info (warning only: sites may block cloud machines)"
 adb shell am start -n $PKG/.PanelActivity --es udm_url "https://vimeo.com/76979871"

@@ -1802,6 +1802,12 @@ class MainWindow(QMainWindow):
                 return
             import udm_update
             label = udm_update.pretty(info["version"])
+            if info.get("pending"):
+                # the new version's file for this computer isn't ready yet: say so only when asked
+                self.a_update.setText("Updates")
+                if manual:
+                    message(self, "Check for updates", info.get("why") or f"UDM {label} is being prepared.")
+                return
             self.a_update.setText("Update " + label.split(" ")[0])        # short: fits the toolbar
             self.a_update.setToolTip(f"UDM {label} is ready - click to update")
             if not manual and core.get_settings().get("skip_update") == info["version"]:

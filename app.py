@@ -978,8 +978,17 @@ def update_check(force: bool = False) -> dict:
                      "GitHub is busy right now (too many checks). Try again in an hour.")
             return {"error": f"{plain}\n\nDetails: {why}", "current": APP_VERSION}
         ok, why = udm_update.can_self_update()
-        info.update(current=APP_VERSION, can_update=bool(ok and info.get("asset")),
-                    why=why or ("" if info.get("asset") else "This version has no download for this computer yet."))
+        # A new release whose file for this computer isn't built yet (it appears a little later):
+        # don't offer it and don't send people to a page without their file - wait until it's there.
+        pending = bool(info.get("newer") and not info.get("asset") and udm_update.install_location() is not None
+                       and udm_update.asset_name())
+        what = {"UDM-Windows.zip": "Windows", "UDM-Mac-AppleSilicon.zip": "Mac (Apple chip)",
+                "UDM-Mac-Intel.zip": "Mac (Intel)"}.get(udm_update.asset_name() or "", "this computer")
+        wait = (f"UDM {udm_update.pretty(info.get('version') or '')} for {what} is still being prepared. "
+                "UDM will offer it here as soon as it's ready - usually within a few hours.")
+        info.update(current=APP_VERSION, can_update=bool(ok and info.get("asset")), pending=pending,
+                    why=wait if pending else (why or ("" if info.get("asset") else
+                                                      "This version has no download for this computer.")))
         _UPDATE.update(t=time.time(), info=info)
     return _UPDATE["info"]
 
