@@ -2,7 +2,7 @@
 var VG = (() => {
   const api = globalThis.browser ?? globalThis.chrome;
   const BASE = "http://127.0.0.1:5757";
-  const VERSION_LABEL = "1.1.3 Beta";
+  const VERSION_LABEL = "1.1.5 Beta";
 
   // Pages that get the on-page Download button
   const SITES = [
@@ -52,11 +52,14 @@ var VG = (() => {
 
   const DEFAULTS = {
     mode: "video", quality: "best", audio_format: "mp3",
-    mac_compat: true, cookies: "none", all_items: false, show_button: true, video_panel: true,
+    mac_compat: true, cookies: "none", all_items: false, show_button: true, video_panel: true, buttons_off_sites: [],
     dock: true, notify_start: true, notify_done: true,
     catch_downloads: true, catch_mode: "all",
     catch_types: "zip rar 7z tar gz tgz bz2 xz iso dmg pkg exe msi apk deb rpm appimage mp4 mkv avi mov webm mp3 flac wav m4a pdf epub docx xlsx pptx",
   };
+  /** The site key used for "don't show the button on this site" (www. dropped). */
+  function siteKey(u) { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; } }
+  function buttonsOn(s, u) { return !(s.buttons_off_sites || []).includes(siteKey(u || location.href)); }
   async function getSettings() {
     const r = await api.storage.local.get("settings");
     return Object.assign({}, DEFAULTS, r.settings || {});
@@ -99,5 +102,5 @@ var VG = (() => {
     return res;
   }
 
-  return { api, BASE, VERSION_LABEL, EDITION, isBlocked, BLOCKED_MSG, SITES, TEST_SITES, siteOf, cleanUrl, DEFAULTS, getSettings, saveSettings, call, send, Offline };
+  return { api, BASE, VERSION_LABEL, EDITION, isBlocked, BLOCKED_MSG, SITES, TEST_SITES, siteOf, cleanUrl, siteKey, buttonsOn, DEFAULTS, getSettings, saveSettings, call, send, Offline };
 })();

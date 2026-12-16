@@ -92,6 +92,11 @@ class PanelActivity : ComponentActivity() {
         const val EXTRA_REFERER = "udm_referer"
         const val EXTRA_TITLE = "udm_title"
         const val EXTRA_STREAMS = "udm_streams"
+        const val EXTRA_MODE = "udm_mode"        // "playlist" / "board": the Playlist / Board buttons
+
+        fun forMode(ctx: Context, mode: String) = Intent(ctx, PanelActivity::class.java)
+            .putExtra(EXTRA_MODE, mode)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
         fun fromClipboard(ctx: Context) = Intent(ctx, PanelActivity::class.java)
             .putExtra(EXTRA_FROM, FROM_CLIPBOARD)
@@ -110,6 +115,7 @@ class PanelActivity : ComponentActivity() {
     private var referer: String? = null
     private var pageTitle: String? = null
     private var streams: List<String> = emptyList()
+    private var mode by mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -129,6 +135,7 @@ class PanelActivity : ComponentActivity() {
         referer = i.getStringExtra(EXTRA_REFERER)
         pageTitle = i.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
         streams = i.getStringArrayListExtra(EXTRA_STREAMS).orEmpty()
+        mode = i.getStringExtra(EXTRA_MODE).orEmpty()
         val url = findUrl(i.getStringExtra(EXTRA_URL))
             ?: (if (i.action == Intent.ACTION_VIEW) i.dataString else null)
             ?: findUrl(i.getStringExtra(Intent.EXTRA_TEXT))
@@ -165,7 +172,7 @@ class PanelActivity : ComponentActivity() {
         probeJob = lifecycleScope.launch {
             var firstError: Throwable? = null
             var info: MediaInfo? = try {
-                Engine.probe(this@PanelActivity, url, referer)
+                Engine.probe(this@PanelActivity, url, referer, asList = mode.isNotEmpty())
             } catch (e: Throwable) { android.util.Log.w("UDM", "probe failed: $url", e); firstError = e; null }
             // The site itself isn't supported: use the video streams the browser saw on the page instead.
             if (info == null || (info.choices.isEmpty() && info.list == null)) {
@@ -202,10 +209,12 @@ class PanelActivity : ComponentActivity() {
 
     private fun download(info: MediaInfo, c: Choice) {
         if (c.fileUrl != null) {
-            val ext = Regex("""\.(jpe?g|png|gif|webp|avif)(\?|$)""").find(c.fileUrl.lowercase())?.groupValues?.get(1) ?: "jpg"
-            val base = info.title.replace(Regex("""[\\/:*?"<>|]"""), "_").take(100).ifBlank { "Picture" }
+            val picture = c.label == "Picture"
+            val ext = Regex("""\.(jpe?g|png|gif|webp|avif|mp4|webm|mov)(\?|$)""").find(c.fileUrl.lowercase())?.groupValues?.get(1)
+                ?: if (picture) "jpg" else "mp4"
+            val base = info.title.replace(Regex("""[\\/:*?"<>|]"""), "_").take(100).ifBlank { if (picture) "Picture" else "Video" }
             DownloadService.enqueue(this, Job(url = c.fileUrl, title = info.title, thumbnail = info.thumbnail,
-                choiceLabel = "Picture", format = "", kind = "file", fileName = "$base.$ext", referer = info.url))
+                choiceLabel = c.label, format = "", kind = "file", fileName = "$base.$ext", referer = info.url))
             state = PanelState.Added(info.title)
             lifecycleScope.launch { delay(1100); finish() }
             return
@@ -272,7 +281,11 @@ class PanelActivity : ComponentActivity() {
     private fun NeedLink() {
         var text by remember { mutableStateOf("") }
         Column {
-            Text("Copy a video's link (Share → Copy link) in any app, then tap the UDM bubble. Or paste it here:",
+            Text(when (mode) {
+                    "playlist" -> "Paste a playlist link (YouTube, Bilibili, Vimeo, SoundCloud, a channel…). UDM lists all its videos; tick the ones you want."
+                    "board" -> "Paste the link of a Pinterest board. UDM lists every pin, videos and pictures; tick the ones you want."
+                    else -> "Copy a video's link (Share → Copy link) in any app, then tap the UDM ball. Or paste it here:"
+                },
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
@@ -287,7 +300,9 @@ class PanelActivity : ComponentActivity() {
             )
             Spacer(Modifier.height(12.dp))
             Button(onClick = { findUrl(text)?.let { start(it) } }, enabled = findUrl(text) != null,
-                modifier = Modifier.fillMaxWidth()) { Text("Find video") }
+                modifier = Modifier.fillMaxWidth()) {
+                Text(when (mode) { "playlist" -> "Show the playlist"; "board" -> "Show the board"; else -> "Find video" })
+            }
             RecordInstead()
         }
     }
@@ -392,7 +407,8 @@ class PanelActivity : ComponentActivity() {
 
     @Composable
     private fun ListPanel(info: MediaInfo, list: MediaList) {
-        val ticked = remember(list) { mutableStateMapOf<Int, Boolean>().apply { list.items.forEach { put(it.n, true) } } }
+        // a link to one video inside a playlist: only that one is ticked
+        val ticked = remember(list) { mutableStateMapOf<Int, Boolean>().apply { list.items.forEach { put(it.n, list.focus == null || it.n == list.focus) } } }
         var filter by remember(list) { mutableStateOf(0) }          // 0 all, 1 videos, 2 pictures
         var quality by remember(list) { mutableStateOf("best") }
         var numbered by remember(list) { mutableStateOf(list.kind == "playlist") }
@@ -412,6 +428,10 @@ class PanelActivity : ComponentActivity() {
                         if (list.pictures > 0) "${list.pictures} pictures" else null).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+            list.focus?.let { f ->
+                Text("This link is item $f of a playlist with ${list.items.size} items. Only it is ticked; tap All to get them all.",
+                    style = MaterialTheme.typography.bodySmall, color = UdmBlue, modifier = Modifier.padding(top = 8.dp))
             }
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

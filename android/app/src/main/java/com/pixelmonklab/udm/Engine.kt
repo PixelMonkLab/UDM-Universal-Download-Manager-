@@ -1,6 +1,7 @@
 package com.pixelmonklab.udm
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -38,7 +39,7 @@ data class ListItem(
     val page: String?,
 )
 
-data class MediaList(val title: String, val kind: String, val items: List<ListItem>) {
+data class MediaList(val title: String, val kind: String, val items: List<ListItem>, val focus: Int? = null) {
     val pictures get() = items.count { it.picture }
     val videos get() = items.size - pictures
 }
@@ -83,18 +84,37 @@ object Engine {
         return c
     }
 
-    suspend fun probe(ctx: Context, url: String, referer: String? = null): MediaInfo = withContext(Dispatchers.IO) {
+    private fun youtube(url: String) = url.contains("youtube.com") || url.contains("youtu.be")
+
+    /**
+     * Reads a link. Any site: if the link belongs to a playlist / board / collection / multi-part video, its items
+     * are listed (YouTube single videos stay single and offer "show the whole playlist"). [asList]: the Playlist /
+     * Board buttons. LinkedIn posts the engine can't read get a second try through the post's public embed page.
+     */
+    suspend fun probe(ctx: Context, url: String, referer: String? = null, asList: Boolean = false): MediaInfo = withContext(Dispatchers.IO) {
+        try {
+            probeEngine(ctx, url, referer, asList)
+        } catch (e: Throwable) {
+            if (Regex("""(?i)linkedin\.com/|lnkd\.in/""").containsMatchIn(url)) LinkedIn.video(url)?.let { return@withContext it }
+            ActivityLog.log("link couldn't be read", "url" to url, "error" to e.message?.lines()?.lastOrNull { it.contains("ERROR") }?.take(200))
+            throw e
+        }
+    }
+
+    private fun probeEngine(ctx: Context, url: String, referer: String?, asList: Boolean): MediaInfo {
         init(ctx)
         val req = YoutubeDLRequest(url)
         val cookieFile = common(ctx, req, url, referer)
         req.addOption("--dump-single-json")
-        req.addOption("--no-playlist")
+        req.addOption(if (youtube(url) && !asList) "--no-playlist" else "--yes-playlist")
         req.addOption("--no-warnings")
         req.addOption("--flat-playlist")             // playlists: list the items without reading each one
         req.addOption("--ignore-no-formats-error")   // Pinterest picture pins have no video: keep them anyway
         val resp = try { lock.read { YoutubeDL.getInstance().execute(req, null, null) } } finally { cookieFile?.delete() }
         val json = JSONObject(resp.out.trim().lines().last { it.startsWith("{") })
-        parse(url, json)
+        return parse(url, json).also { i ->
+            i.list?.let { ActivityLog.log("list read", "kind" to it.kind, "items" to it.items.size) }
+        }
     }
 
     private fun thumbs(j: JSONObject): List<Triple<String, Int, Int>> {
@@ -104,6 +124,17 @@ object Engine {
             val u = t.optString("url").takeIf { it.startsWith("http") } ?: return@mapNotNull null
             Triple(u, t.optInt("width", 0), t.optInt("height", 0))
         }.sortedBy { it.second.toLong() * it.third }
+    }
+
+    /** The link was one video *inside* a playlist (a Bilibili part ?p=3, a video id in the path): which item. */
+    private fun focusOf(items: List<ListItem>, url: String): Int? {
+        val u = Uri.parse(url)
+        val p = u.getQueryParameter("p")?.toIntOrNull()
+        val path = u.path.orEmpty()
+        items.firstOrNull { it.url.isNotEmpty() && !it.picture && Uri.parse(it.url).lastPathSegment?.let { s -> s.length >= 5 && path.contains(s) } == true
+            && (p == null || it.url.contains("p=$p")) }?.let { return it.n }
+        if (p != null && items.any { it.n == p }) return p
+        return null
     }
 
     fun playlistOf(url: String): String? {
@@ -137,7 +168,7 @@ object Engine {
         }
         val pinterest = url.contains("pinterest.") || url.contains("pin.it")
         return MediaList(j.optString("title").ifEmpty { "Playlist" },
-            if (pinterest) "board" else if (items.size > 1) "playlist" else "post", items)
+            if (pinterest) "board" else if (items.size > 1) "playlist" else "post", items, focusOf(items, url))
     }
 
     internal fun parse(url: String, j: JSONObject): MediaInfo {
@@ -262,9 +293,26 @@ object Engine {
 
     suspend fun updateEngine(ctx: Context): String = withContext(Dispatchers.IO) {
         init(ctx)
-        val status = lock.write { YoutubeDL.getInstance().updateYoutubeDL(ctx.applicationContext, YoutubeDL.UpdateChannel.STABLE) }
-        status?.name ?: "DONE"
+        val before = engineVersion(ctx)
+        try {
+            val status = lock.write { YoutubeDL.getInstance().updateYoutubeDL(ctx.applicationContext, YoutubeDL.UpdateChannel.STABLE) }
+            ctx.getSharedPreferences("udm", Context.MODE_PRIVATE).edit().putLong("engine_updated", System.currentTimeMillis()).apply()
+            ActivityLog.log("engine check", "before" to before, "now" to engineVersion(ctx), "result" to status?.name)
+            status?.name ?: "DONE"
+        } catch (e: Throwable) {
+            ActivityLog.log("engine check failed", "error" to e.message?.take(200))
+            throw e
+        }
     }
+
+    /** Silent background update, at most once a day (also right after the app is installed). */
+    suspend fun updateIfDue(ctx: Context) {
+        val last = ctx.getSharedPreferences("udm", Context.MODE_PRIVATE).getLong("engine_updated", 0)
+        if (System.currentTimeMillis() - last > 24 * 3600_000L) runCatching { updateEngine(ctx) }
+    }
+
+    /** Errors that usually mean the site changed and a newer engine is needed. */
+    val ENGINE_PROBLEM = Regex("""(?i)unable to extract|failed to extract|nsig|signature|player response|requested format is not available|no video formats|http error 403|please update|update yt-dlp""")
 
     fun engineVersion(ctx: Context): String =
         runCatching { YoutubeDL.getInstance().version(ctx.applicationContext) ?: "" }.getOrDefault("")

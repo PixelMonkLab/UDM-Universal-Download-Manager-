@@ -69,6 +69,26 @@ def wait(job_id, until=("done", "error", "cancelled"), secs=180):
     return j
 
 
+def port_busy():
+    import socket
+    with socket.socket() as so:
+        so.settimeout(1)
+        return so.connect_ex(("127.0.0.1", 5757)) == 0
+
+
+def stop_running_app(secs=90):
+    """Ask whatever UDM is still running to quit, and wait until port 5757 is free again."""
+    end = time.time() + secs
+    while time.time() < end and port_busy():
+        try:
+            call("/api/quit", {})
+        except Exception:
+            pass
+        time.sleep(3)
+    if port_busy():
+        print("WARN a UDM is still running on port 5757", flush=True)
+
+
 def update_test():
     import hashlib
     import http.server
@@ -133,11 +153,7 @@ def update_test():
     check("restarted version recognised the update", "updated " in log)
     settings = json.load(open(os.path.join(udm, "settings.json"), encoding="utf-8"))
     check("What's new shown (pending note cleared)", "update_pending" not in settings)
-    try:
-        call("/api/quit", {})
-    except Exception:
-        pass
-    time.sleep(5)
+    stop_running_app()
     for k in ("UDM_UPDATE_API", "UDM_UPDATE_ASSET", "UDM_UPDATE_PRETEND"):
         os.environ.pop(k, None)
     srv.shutdown()
@@ -176,6 +192,25 @@ def main():
     else:
         check("update check reaches GitHub (HTTPS)", not u.get("error") and bool(u.get("version")),
               {k: u.get(k) for k in ("version", "newer", "error")})
+
+    # 0b. a download handed over by the browser add-on: the "Save download" window waits for an answer,
+    #     then it starts in the folder / name chosen there
+    import tempfile
+    pick = tempfile.mkdtemp(prefix="udm-picked-")
+    r = call("/api/fetch", {"url": SMALL, "source": "catch"})
+    cj = r.get("job_id")
+    st = wait(cj, until=("asking", "queued", "downloading", "done"), secs=10).get("status")
+    check("browser download asks where to save first", st == "asking", st)
+    if st == "asking":
+        call(f"/api/confirm/{cj}", {"action": "start", "folder": pick, "filename": "picked-name.zip", "category": "Compressed"})
+        j = wait(cj)
+        check("download goes to the chosen folder and name",
+              j.get("status") == "done" and os.path.exists(os.path.join(pick, "picked-name.zip")),
+              f"{j.get('status')} {j.get('file')}")
+    act = os.path.join(os.path.expanduser("~"), ".udm", "activity.log")
+    log_text = open(act, encoding="utf-8").read() if os.path.exists(act) else ""
+    check("activity log records background work", "UDM started" in log_text and "download done" in log_text,
+          f"{len(log_text.splitlines())} lines")
 
     # 1. a real file, 4 connections, pause + resume
     r = call("/api/fetch", {"url": SMALL, "connections": 4, "source": "app"})
@@ -252,7 +287,11 @@ def main():
 
     # 5. screenshot of the window with these downloads, printed so it can be viewed from the log
     out = os.path.join(os.environ.get("RUNNER_TEMP", "."), "smoke.json")
-    subprocess.run([EXE, "--selftest", "--selftest-wait=5000", f"--selftest-out={out}"], timeout=120)
+    stop_running_app()
+    try:
+        subprocess.run([EXE, "--selftest", "--selftest-wait=5000", f"--selftest-out={out}"], timeout=120)
+    except subprocess.TimeoutExpired:
+        print("WARN window screenshot timed out", flush=True)
     shot = out.rsplit(".", 1)[0] + ".png"
     if os.path.exists(shot):
         print("SCREENSHOT-BASE64-BEGIN")

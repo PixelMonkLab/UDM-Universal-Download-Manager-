@@ -547,7 +547,24 @@ async function handle(msg, sender) {
     case "takeoverLog": { const r = await api.storage.local.get("takeover_log"); return { log: r.takeover_log || [], online: await appIsOnline() }; }
     case "applyDock":  await applyDock(); return { ok: true };
     case "testNotify": await notifyBasic("vg-test-" + Date.now(), "🔔 UDM notifications work", "You'll see one when downloads start and finish."); return { ok: true };
-    case "info":       return VG.call("/api/info", { url: VG.cleanUrl(msg.url), cookies: (await VG.getSettings()).cookies });
+    case "info":       return VG.call("/api/info", { url: msg.as_list ? msg.url : VG.cleanUrl(msg.url), as_list: !!msg.as_list,
+                                                    cookies: (await VG.getSettings()).cookies }, 180000);
+    case "downloadList": {   // a playlist / Pinterest board: the ticked items, in a folder named after it
+      const s = await VG.getSettings();
+      const r = await VG.call("/api/download-list", {
+        title: msg.list.title, kind: msg.list.kind, items: msg.items, numbered: !!msg.numbered,
+        mode: s.mode, quality: s.quality, audio_format: s.audio_format, mac_compat: s.mac_compat,
+        cookies: s.cookies, source: "extension" }, 30000);
+      for (const id of r.job_ids || []) {
+        const it = msg.items[(r.job_ids || []).indexOf(id)] || {};
+        await saveJob({ job_id: id, url: it.url, site: VG.siteOf(it.url) || hostOf(it.url), title: it.title || msg.list.title,
+                        mode: s.mode, quality: s.quality, source: "popup", status: "starting", percent: 0, ts: Date.now(), notified: true });
+        watch(id);
+      }
+      if (s.notify_start) notifyBasic("vg-list-" + Date.now(), "⬇️ Downloading " + (r.job_ids || []).length + " items", msg.list.title);
+      updateBadge();
+      return r;
+    }
     case "download":   return startDownload(msg.url, msg.opts || {}, msg.source || "page");
     case "progress":   return progress(msg.job_id);
     case "jobs":       return { jobs: await refreshUnfinished() };

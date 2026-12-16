@@ -1,6 +1,20 @@
-## UDM – Universal **Download** Manager · v1.1.4 Beta
+## UDM – Universal **Download** Manager · v1.1.5 Beta
 
-### 🆕 What's new in 1.1.4
+### 🆕 What's new in 1.1.5
+- 📋 **Playlist** and 📌 **Board** buttons (desktop toolbar and phone Home): one click to download a whole playlist or a complete Pinterest board.
+- 🧩 **Browser add-on too**: new 📋 Playlist and 📌 Pinterest board buttons in the add-on. On a playlist or board page it offers **"Download this whole playlist / board"**; tick the items you want and download them in one go.
+- 🔘 **Easy on/off for the ⬇ button over videos**: one switch at the top of the add-on, "Turn off on this site", and the ✕ on the button now offers *Hide for this video · Don't show on this site · Turn off everywhere*.
+- 🌍 **Playlists from any website**: YouTube, Bilibili (multi-part videos and collections), Vimeo, SoundCloud, channels and more are recognised by themselves. Opened one video of a playlist? Only that one is ticked, and "Select all" gets them all.
+- 💾 **"Save download" window** before a download from your browser starts: choose the folder, name and category, then **Start download** (or **Download later**). It can remember a folder per category. You can switch it off in Options.
+- ✅ **"Download complete" window** with **Open** and **Show in folder**. A whole playlist or board gets just one window at the end.
+- 💼 **LinkedIn**: videos from more kinds of LinkedIn links now download, including short `lnkd.in` links and posts behind the sign-in wall.
+- ⚡ **Always the newest download engine**: UDM checks for a new yt-dlp by itself (every start, then every few hours) and switches to it quietly. When a site changes, UDM updates the engine and tries again automatically.
+- 🧾 **Activity log**: Help → Activity log (phone: Settings → Activity log) shows what UDM did in the background. It stays on your device and never contains logins.
+- 📱 **New phone design**: Home / Downloads / Settings tabs, and a floating ball like AssistiveTouch with a quick menu (Download copied link · Record screen · Browser · Downloads).
+- ⚖️ First-start agreement, Terms of use, a stricter Privacy policy and the GPL-3.0 license.
+- 🐞 Fixes: some "couldn't read this link" messages never showed up; clearer messages when a site turns requests away; no update offer before the file for your computer is ready.
+
+### What was new in 1.1.4
 - 📋 **Download a whole playlist in one go:** paste a YouTube playlist (or a channel, a Vimeo showcase …) and UDM lists every video with its length. Tick the ones you want (all are ticked), choose one quality for all (or Audio MP3), click **Download N items**. Saved in a folder named after the playlist, numbered in playlist order if you like.
 - 📌 **Download a complete Pinterest board:** paste the board's link and get every pin – videos *and* pictures. Pictures are saved in their **full original size**. Filter *Only videos / Only pictures*, everything lands in a folder named after the board.
 - A single YouTube video that you opened from a playlist offers **"show the whole playlist"**.

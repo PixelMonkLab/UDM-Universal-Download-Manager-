@@ -141,6 +141,7 @@ class LocalServer(private val ctx: Context) {
                     choiceLabel = if (audio) "Audio ${af.uppercase()}" else if (q != null) "${q}p" else "Best",
                     format = fmt, audio = if (audio) af else null,
                     referer = d.optString("referer").ifEmpty { null })
+                ActivityLog.log("firefox hand-over", "type" to "video", "url" to url)
                 DownloadService.enqueue(ctx, job)
                 200 to JSONObject().put("job_id", job.id).put("folder", "Download/UDM")
             }
@@ -154,6 +155,7 @@ class LocalServer(private val ctx: Context) {
                     referer = d.optString("referer").ifEmpty { null },
                     cookie = h.optString("Cookie").ifEmpty { null } ?: Cookies.header(url),
                     userAgent = h.optString("user_agent").ifEmpty { null })
+                ActivityLog.log("firefox hand-over", "type" to "file", "url" to url)
                 DownloadService.enqueue(ctx, job)
                 200 to JSONObject().put("job_id", job.id).put("job_ids", JSONArray().put(job.id))
             }

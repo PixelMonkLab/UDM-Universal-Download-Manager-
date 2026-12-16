@@ -91,6 +91,9 @@ async function loadTab() {
     if (!tab || (currentTab && tab.id === currentTab.id && tab.url === currentTab.url)) return;
     currentTab = tab; foundKey = ""; info = null;
     show("preview", false); show("perr", false); show("pageEmpty", true);
+    renderList(null);
+    offerPageList(tab.url || "");
+    paintQuick();
     $("pageEmpty").textContent = "Open a YouTube, Instagram or Pinterest video, or paste a link:";
     if (/^https?:/.test(tab.url || "") && !tab.url.startsWith(VG.BASE)) {
       $("url").value = VG.cleanUrl(tab.url);
@@ -103,6 +106,7 @@ async function loadTab() {
 
 /* ---------------- download tab ---------------- */
 function applySettingsToUI() {
+  try { paintQuick(); } catch (e) {}
   document.querySelectorAll("#mode button").forEach(b => b.classList.toggle("on", b.dataset.v === settings.mode));
   show("qWrap", settings.mode === "video"); show("aWrap", settings.mode === "audio");
   $("quality").value = settings.quality; if (!$("quality").value) $("quality").value = "best";
@@ -125,6 +129,81 @@ $("grant").onclick = async () => {
   location.reload();
 };
 $("fetch").onclick = fetchInfo;
+
+// ---------- playlists & Pinterest boards ----------
+let listMode = "";          // "playlist" / "board": the buttons under the link box
+let currentList = null;     // the list shown with tick boxes
+const LIST_HINT = { playlist: "Paste a playlist link (YouTube, Bilibili, Vimeo, SoundCloud…)", board: "Paste a Pinterest board link" };
+function setListMode(m) {
+  listMode = listMode === m ? "" : m;
+  $("plBtn").classList.toggle("on", listMode === "playlist");
+  $("bdBtn").classList.toggle("on", listMode === "board");
+  $("url").placeholder = LIST_HINT[listMode] || "Paste a link…";
+  if ($("url").value.trim()) fetchInfo();
+}
+$("plBtn").onclick = () => setListMode("playlist");
+$("bdBtn").onclick = () => setListMode("board");
+
+/** On a playlist / board page: offer it in one click. */
+function pageListOf(u) {
+  try {
+    const x = new URL(u);
+    const list = x.searchParams.get("list");
+    if (/(^|\.)youtube\.com$/.test(x.hostname) && list && !/^(RD|UL|LL|WL)/.test(list))
+      return { mode: "playlist", url: "https://www.youtube.com/playlist?list=" + list, label: "📋 Download this whole playlist" };
+    const seg = x.pathname.split("/").filter(Boolean);
+    if (/(^|\.)pinterest\./.test(x.hostname) && seg.length === 2 && !["pin", "search", "ideas", "today", "_"].includes(seg[0]))
+      return { mode: "board", url: x.origin + x.pathname, label: "📌 Download this whole board" };
+    if (/bilibili\.com$/.test(x.hostname) && (x.searchParams.get("p") || /\/(lists|favlist|collectiondetail|channel)/.test(x.pathname)))
+      return { mode: "playlist", url: u, label: "📋 Show all parts of this playlist" };
+  } catch (e) {}
+  return null;
+}
+function offerPageList(u) {
+  const p = pageListOf(u);
+  show("pageList", !!p);
+  if (!p) return;
+  $("pageListBtn").textContent = p.label;
+  $("pageListBtn").onclick = () => { $("url").value = p.url; listMode = ""; setListMode(p.mode); };
+}
+
+function renderList(lst) {
+  currentList = lst;
+  show("listBox", !!lst);
+  if (!lst) { $("dl").textContent = "⬇ Download"; return; }
+  const what = lst.kind === "board" ? "📌 Pinterest board" : "📋 Playlist";
+  const parts = [lst.videos ? lst.videos + " videos" : "", lst.pictures ? lst.pictures + " pictures" : ""].filter(Boolean).join(" + ");
+  $("listHead").textContent = `${what} · ${parts}`;
+  $("listNote").textContent = lst.focus ? `This link is item ${lst.focus} of the playlist – only it is ticked. Click “All” to get everything.` : "";
+  show("listNote", !!lst.focus);
+  show("numWrap", lst.kind === "playlist");
+  $("numbered").checked = lst.kind === "playlist";
+  const box = $("listItems");
+  box.textContent = "";
+  lst.items.forEach(it => {
+    const row = el("label", "list-item");
+    const cb = el("input"); cb.type = "checkbox"; cb.checked = !lst.focus || it.n === lst.focus; cb.dataset.n = it.n;
+    cb.onchange = countList;
+    row.append(cb);
+    if (it.thumbnail) { const im = el("img"); im.src = it.thumbnail; im.loading = "lazy"; row.append(im); } else row.append(el("span", "ph"));
+    row.append(el("span", "t", (it.type === "image" ? "🖼 " : "🎬 ") + (it.title || (it.type === "image" ? "Picture " : "Video ") + it.n)));
+    row.append(el("span", "d", it.type === "image" ? (it.size || "") : (it.duration ? fmtDur(it.duration) : "")));
+    box.append(row);
+    if (lst.focus === it.n) setTimeout(() => row.scrollIntoView({ block: "center" }), 50);
+  });
+  countList();
+}
+function pickedItems() {
+  const on = new Set([...$("listItems").querySelectorAll("input:checked")].map(c => +c.dataset.n));
+  return (currentList ? currentList.items : []).filter(it => on.has(it.n));
+}
+function countList() {
+  const n = pickedItems().length;
+  $("dl").textContent = `⬇ Download ${n} item${n === 1 ? "" : "s"}`;
+  $("dl").disabled = n === 0;
+}
+$("lAll").onclick = () => { $("listItems").querySelectorAll("input").forEach(c => c.checked = true); countList(); };
+$("lNone").onclick = () => { $("listItems").querySelectorAll("input").forEach(c => c.checked = false); countList(); };
 $("url").addEventListener("keydown", e => { if (e.key === "Enter") fetchInfo(); });
 $("more").onclick = () => VG.send({ type: "openApp", url: $("url").value.trim() }).catch(() => {});
 
@@ -134,7 +213,9 @@ async function fetchInfo() {
   show("perr", false); show("preview", false);
   $("fetch").disabled = true; $("fetch").textContent = "…";
   try {
-    info = await VG.send({ type: "info", url });
+    info = await VG.send({ type: "info", url, as_list: !!listMode });
+    renderList(info.list || null);
+    if (info.not_list && !info.list) { $("perr").textContent = `This link is a single video, not a ${listMode === "board" ? "Pinterest board" : "playlist"}. You can still download it.`; show("perr", true); }
     $("thumb").src = info.thumbnail || ""; $("thumb").classList.toggle("hidden", !info.thumbnail);
     $("title").textContent = info.title || "Untitled";
     $("meta").textContent = [info.platform, info.uploader, info.duration ? fmtDur(info.duration) : "", info.items > 1 ? info.items + " items" : ""].filter(Boolean).join(" · ");
@@ -155,6 +236,12 @@ $("dl").onclick = async () => {
   if (!url) { $("perr").textContent = "Paste a link first."; show("perr", true); return; }
   $("dl").disabled = true;
   try {
+    if (currentList && !$("listBox").classList.contains("hidden")) {
+      await VG.send({ type: "downloadList", list: currentList, items: pickedItems(), numbered: $("numbered").checked });
+      openTab("mgr");
+      setTimeout(() => $("dl").disabled = false, 800);
+      return;
+    }
     await VG.send({ type: "download", url, source: "popup", opts: { title: info && info.title || "", thumbnail: info && info.thumbnail || "" } });
     openTab("mgr");
   } catch (e) { $("perr").textContent = e.message; show("perr", true); }
@@ -335,6 +422,36 @@ async function paintSettings() {
 }
 $("dock").onchange = async () => { await save({ dock: $("dock").checked }); VG.send({ type: "applyDock" }).catch(() => {}); };
 $("btn").onchange = () => save({ show_button: $("btn").checked });
+// one easy switch for both on-video buttons, plus "off on this site"
+function paintQuick() {
+  const on = settings.show_button !== false || settings.video_panel !== false;
+  $("qOn").checked = on;
+  const site = currentTab && /^https?:/.test(currentTab.url || "") ? VG.siteKey(currentTab.url) : "";
+  const offHere = site && (settings.buttons_off_sites || []).includes(site);
+  show("qSite", on && !!site);
+  if (site) {
+    $("qSiteTxt").textContent = offHere ? `Off on ${site}.` : `On ${site}:`;
+    $("qSiteBtn").textContent = offHere ? "Turn on here" : "Turn off on this site";
+    $("qSiteBtn").onclick = () => {
+      const list = new Set(settings.buttons_off_sites || []);
+      offHere ? list.delete(site) : list.add(site);
+      save({ buttons_off_sites: [...list] });
+    };
+  }
+  $("qSub").textContent = !on ? "Off everywhere. Tick to show the ⬇ Download button over videos again."
+    : "The ⬇ Download button that appears over videos";
+  const offs = settings.buttons_off_sites || [];
+  $("offSites").textContent = "";
+  if (offs.length) {
+    $("offSites").append("Turned off on: ");
+    offs.forEach((h, i) => {
+      const b = el("button", "link", h + " ✕"); b.title = "Turn it on again on " + h;
+      b.onclick = () => save({ buttons_off_sites: offs.filter(x => x !== h) });
+      $("offSites").append(b, i < offs.length - 1 ? " · " : "");
+    });
+  }
+}
+$("qOn").onchange = () => save({ show_button: $("qOn").checked, video_panel: $("qOn").checked });
 $("vpanel").onchange = () => save({ video_panel: $("vpanel").checked });
 $("nStart").onchange = () => save({ notify_start: $("nStart").checked });
 $("nDone").onchange = () => save({ notify_done: $("nDone").checked });

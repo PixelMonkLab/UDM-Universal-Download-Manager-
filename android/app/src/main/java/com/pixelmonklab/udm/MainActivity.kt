@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
     private var updateError by mutableStateOf<String?>(null)
     private var whatsNew by mutableStateOf<Pair<String, String>?>(null)
     private var showAbout by mutableStateOf(false)
+    private var showLog by mutableStateOf(false)
     private var engineMsg by mutableStateOf<String?>(null)
 
     private val askNotes = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -96,12 +97,6 @@ class MainActivity : ComponentActivity() {
             runCatching { Updater.check() }.getOrNull()?.let { r ->
                 p.edit().putLong("update_checked", now).apply()
                 if (Updater.isNewer(r.version, BuildConfig.VERSION_NAME)) update = r
-            }
-        }
-        // Safe while downloading: the update waits until no download is using the engine.
-        if (now - p.getLong("engine_updated", 0) > 7 * 24 * 3600_000L) lifecycleScope.launch {
-            runCatching { Engine.updateEngine(this@MainActivity) }.onSuccess {
-                p.edit().putLong("engine_updated", now).apply()
             }
         }
     }
@@ -182,6 +177,15 @@ class MainActivity : ComponentActivity() {
             AlertDialog(onDismissRequest = { engineMsg = null }, title = { Text("Video engine") }, text = { Text(m) },
                 confirmButton = { TextButton(onClick = { engineMsg = null }) { Text("OK") } })
         }
+        if (showLog) AlertDialog(onDismissRequest = { showLog = false },
+            title = { Text("Activity log") },
+            text = { Text(ActivityLog.read(), Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                style = MaterialTheme.typography.bodySmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 10.sp) },
+            confirmButton = { TextButton(onClick = { showLog = false }) { Text("Close") } },
+            dismissButton = { TextButton(onClick = {
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, ActivityLog.read(2000)), "Share activity log"))
+            }) { Text("Share") } })
         if (showAbout) AlertDialog(onDismissRequest = { showAbout = false },
             title = { Text("UDM ${BuildConfig.VERSION_NAME}") },
             text = { Column {
@@ -390,6 +394,12 @@ class MainActivity : ComponentActivity() {
                     Modifier.weight(1f).testTag("open_browser")) { BrowserActivity.open(this@MainActivity) }
                 ActionTile(Icons.Filled.TouchApp, "Floating ball", if (bubbleOn) "On, over every app" else "Tap to turn on",
                     Color(0xFF8B3FF2), Modifier.weight(1f).testTag("bubble_tile"), on = bubbleOn) { setBubble(!bubbleOn) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionTile(Icons.Filled.PlaylistPlay, "Playlist", "Download a whole playlist", Color(0xFF14A38B),
+                    Modifier.weight(1f).testTag("tile_playlist")) { startActivity(PanelActivity.forMode(this@MainActivity, "playlist")) }
+                ActionTile(Icons.Filled.PushPin, "Pinterest board", "Every pin of a board", Color(0xFFE60023),
+                    Modifier.weight(1f).testTag("tile_board")) { startActivity(PanelActivity.forMode(this@MainActivity, "board")) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionTile(Icons.Filled.FiberManualRecord, "Record screen", "Videos without a link", Color(0xFFE5484D),
@@ -602,7 +612,8 @@ class MainActivity : ComponentActivity() {
             }
             Group("Updates") {
                 LinkRow(Icons.Filled.SystemUpdate, "Check for updates", "You have ${BuildConfig.VERSION_NAME}") { checkNow() }
-                LinkRow(Icons.Filled.Bolt, "Update video engine", "Keeps sites working (also automatic, weekly)") { updateEngine() }
+                LinkRow(Icons.Filled.Bolt, "Update video engine", "Engine ${Engine.engineVersion(this@MainActivity)} · updates itself daily") { updateEngine() }
+                LinkRow(Icons.Filled.History, "Activity log", "What UDM did in the background") { showLog = true }
             }
             Group("About") {
                 LinkRow(Icons.Outlined.Info, "About UDM", "Version ${BuildConfig.VERSION_NAME}") { showAbout = true }
