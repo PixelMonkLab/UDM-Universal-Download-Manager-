@@ -13,11 +13,18 @@ class UdmApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ActivityLog.init(this)
+        ActivityLog.log("UDM started", "version" to BuildConfig.VERSION_NAME, "android" to android.os.Build.VERSION.SDK_INT)
         Notify.channels(this)
         Jobs.load(this)
         // Unpacking yt-dlp/Python/FFmpeg takes a moment the first time; do it right away in the background.
         scope.launch(Dispatchers.IO) {
             runCatching { Engine.init(this@UdmApp) }.onFailure { Log.e("UDM", "engine init failed", it) }
+            // keep the video engine (yt-dlp) at the newest version: on start (once a day) and then every 12 hours
+            while (true) {
+                Engine.updateIfDue(this@UdmApp)
+                kotlinx.coroutines.delay(12 * 3600_000L)
+            }
         }
     }
 }

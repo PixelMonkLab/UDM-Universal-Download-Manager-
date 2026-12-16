@@ -76,6 +76,7 @@ class DownloadService : Service() {
 
         /** Add a download and start it. */
         fun enqueue(ctx: Context, job: Job) {
+            ActivityLog.log("download queued", "job" to job.id, "kind" to job.kind, "url" to job.url, "choice" to job.choiceLabel)
             Jobs.add(job)
             send(ctx, ACTION_KICK)
         }
@@ -87,6 +88,7 @@ class DownloadService : Service() {
     private val running = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
     private val pausing = ConcurrentHashMap.newKeySet<String>()
     private val files = ConcurrentHashMap<String, FileDownloader>()
+    private val engineRetried = ConcurrentHashMap.newKeySet<String>()
     private var wake: PowerManager.WakeLock? = null
     private var lastNote = 0L
 
@@ -170,12 +172,20 @@ class DownloadService : Service() {
                     sizeBytes = size, fileName = saved.name, contentUri = saved.uri.toString(), mime = saved.mime)
             }
             Jobs.get(id)?.let { doneNote(it) }
+            ActivityLog.log("download done", "job" to id, "file" to saved.name, "size" to size)
         } catch (e: Throwable) {
             if (id in pausing || Jobs.get(id) == null) {
                 Log.i(TAG, "stopped $id")
+            } else if (job.kind != "file" && id !in engineRetried && Engine.ENGINE_PROBLEM.containsMatchIn(e.message.orEmpty())) {
+                // the site changed: get the newest engine now and try this download once more
+                engineRetried.add(id)
+                ActivityLog.log("download retried with newer engine", "job" to id, "error" to e.message?.lines()?.lastOrNull { it.contains("ERROR") }?.take(160))
+                runCatching { kotlinx.coroutines.runBlocking { Engine.updateEngine(this@DownloadService) } }
+                Jobs.edit(id) { it.copy(status = Status.QUEUED, speed = "") }
             } else {
                 Log.e(TAG, "download failed $id", e)
                 val msg = Errors.friendly(e.message ?: e.javaClass.simpleName)
+                ActivityLog.log("download error", "job" to id, "error" to msg)
                 Jobs.edit(id) { it.copy(status = Status.ERROR, error = msg, speed = "") }
                 errorNote(id, msg)
             }

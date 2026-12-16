@@ -177,6 +177,25 @@ def main():
         check("update check reaches GitHub (HTTPS)", not u.get("error") and bool(u.get("version")),
               {k: u.get(k) for k in ("version", "newer", "error")})
 
+    # 0b. a download handed over by the browser add-on: the "Save download" window waits for an answer,
+    #     then it starts in the folder / name chosen there
+    import tempfile
+    pick = tempfile.mkdtemp(prefix="udm-picked-")
+    r = call("/api/fetch", {"url": SMALL, "source": "catch"})
+    cj = r.get("job_id")
+    st = wait(cj, until=("asking", "queued", "downloading", "done"), secs=10).get("status")
+    check("browser download asks where to save first", st == "asking", st)
+    if st == "asking":
+        call(f"/api/confirm/{cj}", {"action": "start", "folder": pick, "filename": "picked-name.zip", "category": "Compressed"})
+        j = wait(cj)
+        check("download goes to the chosen folder and name",
+              j.get("status") == "done" and os.path.exists(os.path.join(pick, "picked-name.zip")),
+              f"{j.get('status')} {j.get('file')}")
+    act = os.path.join(os.path.expanduser("~"), ".udm", "activity.log")
+    log_text = open(act, encoding="utf-8").read() if os.path.exists(act) else ""
+    check("activity log records background work", "UDM started" in log_text and "download done" in log_text,
+          f"{len(log_text.splitlines())} lines")
+
     # 1. a real file, 4 connections, pause + resume
     r = call("/api/fetch", {"url": SMALL, "connections": 4, "source": "app"})
     print("fetch:", r, flush=True)

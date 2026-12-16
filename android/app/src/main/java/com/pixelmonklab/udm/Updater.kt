@@ -57,6 +57,7 @@ object Updater {
             val a = assets.getJSONObject(i)
             if (a.optString("name") == abiAsset()) apk = a
         }
+        ActivityLog.log("update check", "newest" to tag, "file_ready" to (apk != null))
         if (apk == null) return@withContext null   // this release has no phone app (yet)
         Release(tag, j.optString("body"), apk.optString("browser_download_url"), apk.optLong("size"), j.optString("html_url"))
     }

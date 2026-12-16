@@ -226,6 +226,22 @@ sleep 25
 shot 14-video-in-playlist
 adb shell cat /sdcard/ui.xml | grep -qi "the whole playlist" && echo "OK single video offers the whole playlist" || echo "CHECK whole-playlist button (YouTube may block this machine)"
 
+echo "== 9. Playlist button, any-site playlist (Bilibili multi-part), LinkedIn, activity log"
+adb shell am start -n $PKG/.PanelActivity --es udm_mode playlist
+sleep 3
+shot 15-playlist-button
+adb shell "am start -n $PKG/.PanelActivity --es udm_url 'https://www.bilibili.com/video/BV1bK411W797?p=1'"
+sleep 35
+shot 16-bilibili
+adb shell cat /sdcard/ui.xml | grep -qi "of a playlist" && echo "OK Bilibili multi-part video shows its parts (this one ticked)" || echo "CHECK Bilibili list (site may block this machine)"
+adb shell am start -n $PKG/.PanelActivity --es udm_url "https://www.linkedin.com/posts/the-mathworks_2_what-is-mathworks-cloud-center-activity-7151241570371948544-4Gu7"
+sleep 30
+shot 17-linkedin
+adb shell cat /sdcard/ui.xml | grep -q "MathWorks" && echo "OK LinkedIn post read" || echo "CHECK LinkedIn (may need a login from this machine)"
+adb shell run-as $PKG cat files/activity.log > /tmp/activity.log
+echo "activity log: $(wc -l < /tmp/activity.log) lines"; tail -n 8 /tmp/activity.log
+grep -q "UDM started" /tmp/activity.log && grep -q "download done" /tmp/activity.log && echo "OK activity log records background work" || { echo "FAIL activity log"; fail=1; }
+
 echo "== log"
 log
 exit $fail
