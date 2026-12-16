@@ -502,7 +502,12 @@ def make_mac_compatible(path, ffmpeg):
 
 def clean_error(e) -> str:
     msg = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")
+    msg = re.sub(r"\s*\(caused by <[^>]*>\)", "", msg)          # drop Python's technical tail
     low = msg.lower()
+    site = (re.match(r"\[?(\w+)\]?:?", msg) or [None, None])[1]
+    if "http error 412" in low or "http error 429" in low or "too many requests" in low:
+        return (f"{site or 'The site'} turned the request away (it limits some networks and fast repeated requests). "
+                "Wait a little and try again; if it keeps happening, set 'Login from' to your browser.")
     if any(k in low for k in ("login", "cookies", "private", "rate-limit", "sign in", "confirm you")):
         msg += ("\n\nTip: choose your browser under 'Login from' "
                 "(and make sure you're logged in to the site in that browser).")
