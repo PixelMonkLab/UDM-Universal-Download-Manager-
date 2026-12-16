@@ -36,31 +36,54 @@ NO_WINDOW = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.
 FROZEN = getattr(sys, "frozen", False)          # True when running as UDM.exe
 BUNDLE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 ENGINE_DIR = Path.home() / ".udm" / "engine"
+ACTIVITY_FILE = Path.home() / ".udm" / "activity.log"
+_ACT_LOCK = threading.Lock()
 
 
-def use_latest_engine():
-    """UDM.exe only: keep the download engine (yt-dlp + yt-dlp-ejs) up to date.
-    Sites like YouTube change often, so a frozen copy would soon stop working.
-    Checks PyPI at most once a day, verifies each download's SHA-256, and falls back
-    to the built-in engine if anything goes wrong."""
+def activity(event: str, **info) -> None:
+    """Background activity log: one line per thing UDM does on its own (engine checks and updates, update checks,
+    downloads started / finished / failed / retried, add-on hand-overs ...). Stays on this computer, never holds
+    cookies or logins; kept small (2 MB, one old copy). Help > Activity log opens it."""
+    try:
+        info = {k: v for k, v in info.items() if v not in (None, "") and k.lower() not in ("cookie", "cookies", "headers")}
+        line = time.strftime("%Y-%m-%d %H:%M:%S") + "  " + event + ("  " + json.dumps(info, ensure_ascii=False, default=str) if info else "")
+        with _ACT_LOCK:
+            ACTIVITY_FILE.parent.mkdir(parents=True, exist_ok=True)
+            if ACTIVITY_FILE.exists() and ACTIVITY_FILE.stat().st_size > 2_000_000:
+                ACTIVITY_FILE.replace(ACTIVITY_FILE.with_suffix(".old.log"))
+            with ACTIVITY_FILE.open("a", encoding="utf-8") as f:
+                f.write(line + "\n")
+    except Exception:
+        pass
+
+
+ENGINE_CHECK_EVERY = 3600          # at start: at most once an hour; while running: every 3 hours (engine_watch)
+_ENGINE = {"pending": None, "checked": 0.0}
+
+
+def _engine_activate() -> bool:
+    try:
+        d = ENGINE_DIR / (ENGINE_DIR / "current.txt").read_text().strip()
+        if (d / "yt_dlp" / "__init__.py").exists():
+            sys.path[:] = [p for p in sys.path if not p.startswith(str(ENGINE_DIR))]
+            sys.path.insert(0, str(d))
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def fetch_latest_engine(force: bool = False) -> str | None:
+    """UDM.exe / UDM.app only: make sure the newest download engine (yt-dlp + yt-dlp-ejs) is on disk.
+    Sites change often, so UDM keeps it current by itself - no question to the user.
+    Every download is checked against its SHA-256 from PyPI. Returns the new version if one was installed."""
     if not FROZEN or os.environ.get("VIDEOGRAB_NO_UPDATE"):
-        return
+        return None
     import hashlib, io, json as _json, ssl, urllib.request, zipfile
     ENGINE_DIR.mkdir(parents=True, exist_ok=True)
     current, stamp = ENGINE_DIR / "current.txt", ENGINE_DIR / "checked"
-
-    def activate():
-        try:
-            d = ENGINE_DIR / current.read_text().strip()
-            if (d / "yt_dlp" / "__init__.py").exists():
-                sys.path.insert(0, str(d))
-                return True
-        except Exception:
-            pass
-        return False
-
-    if stamp.exists() and time.time() - stamp.stat().st_mtime < 86400 and activate():
-        return
+    if not force and stamp.exists() and time.time() - stamp.stat().st_mtime < ENGINE_CHECK_EVERY:
+        return None
     try:
         ctx = ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE"))
 
@@ -83,6 +106,7 @@ def use_latest_engine():
         meta = pypi("yt-dlp")
         ver = meta["info"]["version"]
         target = ENGINE_DIR / ver
+        installed = None
         if not (target / "yt_dlp" / "__init__.py").exists():
             print(f"  Updating the download engine to {ver} ...", flush=True)
             tmp = ENGINE_DIR / (ver + ".tmp")
@@ -95,19 +119,30 @@ def use_latest_engine():
                 fetch_wheel(pypi("yt-dlp-ejs", m.group(1)), tmp, "yt_dlp_ejs")
             shutil.rmtree(target, ignore_errors=True)
             tmp.rename(target)
-            for old in ENGINE_DIR.iterdir():
-                if old.is_dir() and old.name != ver:
-                    shutil.rmtree(old, ignore_errors=True)
+            installed = ver
+        prev = current.read_text().strip() if current.exists() else ""
         current.write_text(ver)
         stamp.write_text(ver)
+        for old in ENGINE_DIR.iterdir():
+            if old.is_dir() and old.name not in (ver, prev):     # keep the running one until it's swapped
+                shutil.rmtree(old, ignore_errors=True)
+        activity("engine check", newest=ver, installed=installed, forced=force or None)
+        return installed or (ver if prev and prev != ver else None)
     except Exception as e:
-        print(f"  (Couldn't check for engine updates: {e}. Using the built-in engine.)", flush=True)
-    activate()
+        activity("engine check failed", error=str(e)[:200])
+        print(f"  (Couldn't check for engine updates: {e}. Using the engine UDM already has.)", flush=True)
+        return None
 
 
-def import_engine():
+def use_latest_engine():
+    fetch_latest_engine()
+    _engine_activate()
+
+
+def import_engine(check: bool = True):
     """Import yt-dlp; if an updated copy can't load, fall back to the built-in one."""
-    use_latest_engine()
+    if check:
+        use_latest_engine()
     try:
         import yt_dlp as y
         from yt_dlp.utils import download_range_func as d, DownloadCancelled as c
@@ -137,6 +172,49 @@ def deno_path():
 from flask import Flask, jsonify, request, send_file, Response
 import downloader as dl
 yt_dlp, download_range_func, DownloadCancelled = import_engine()
+_ENGINE_START = time.time()
+
+
+def swap_engine(allow_job: dict | None = None) -> bool:
+    """Switch to a newer engine that's already on disk, while no video download is using the old one."""
+    global yt_dlp, download_range_func, DownloadCancelled
+    busy = [j for j in JOBS.values() if j.get("kind") != "file" and j["status"] in RUNNING_STATES and j is not allow_job]
+    if busy:
+        return False
+    old = getattr(getattr(yt_dlp, "version", None), "__version__", "?")
+    try:
+        _engine_activate()
+        for k in [k for k in sys.modules if k.split(".")[0] in ("yt_dlp", "yt_dlp_ejs")]:
+            del sys.modules[k]
+        yt_dlp, download_range_func, DownloadCancelled = import_engine(check=False)
+        _ENGINE["pending"] = None
+        activity("engine switched", old=old, new=yt_dlp.version.__version__)
+        return True
+    except Exception as e:
+        activity("engine switch failed", error=str(e)[:200])
+        return False
+
+
+def engine_watch():
+    """While UDM runs (it can stay in the tray for days): look for a newer engine every 3 hours and switch
+    to it as soon as no video is downloading."""
+    _ENGINE["checked"] = _ENGINE_START
+    time.sleep(60)
+    while True:
+        try:
+            new = fetch_latest_engine(force=time.time() - _ENGINE["checked"] > 3 * 3600)
+            _ENGINE["checked"] = time.time()
+            if new and new != yt_dlp.version.__version__:
+                _ENGINE["pending"] = new
+            if _ENGINE["pending"]:
+                swap_engine()
+        except Exception as e:
+            activity("engine watch error", error=str(e)[:200])
+        time.sleep(600 if _ENGINE["pending"] else 3 * 3600)
+
+
+ENGINE_PROBLEM = re.compile(r"unable to extract|failed to extract|nsig|signature|player response|requested format is not "
+                            r"available|no video formats|http error 403|please update|update yt-dlp|is not a valid url", re.I)
 
 APP_PORT = 5757  # fixed port the browser extension talks to (5000 clashes with macOS AirPlay)
 APP_VERSION = "1.1.4-beta"
@@ -189,6 +267,9 @@ def get_settings() -> dict:
     s.setdefault("close_to_tray", True)        # desktop app: closing the window keeps UDM downloading
     s.setdefault("start_at_login", False)      # desktop app: start UDM (in the tray) when you log in
     s.setdefault("notify", True)               # desktop app: notifications when downloads start / finish
+    s.setdefault("ask_save", True)             # desktop app: "Save as" window before browser downloads start
+    s.setdefault("show_complete", True)        # desktop app: "Download complete" window
+    s.setdefault("category_folders", {})       # a folder per category (Video, Music, Documents ...), optional
     return s
 
 
@@ -204,7 +285,9 @@ def download_dir() -> Path:
 
 # The desktop app (desktop.py) plugs in here: show the window, native notifications, start at login.
 DESKTOP: dict = {"active": False, "tray": False, "show": None, "notify": None, "set_login": None, "quit": None,
-                 "install_update": None}
+                 "install_update": None,
+                 "ask_save": None,      # desktop app: "Save as" window before a download from the browser starts
+                 "completed": None}     # desktop app: "Download complete" window
 
 
 def desktop_notify(title: str, body: str):
@@ -222,6 +305,25 @@ for _h in HISTORY:   # downloads that were running when UDM was closed (or crash
         _h["resume_next"] = True
 
 
+def announce_done(job: dict) -> None:
+    """Desktop app: the "Download complete" window. A playlist / board says it once, when all its items are done."""
+    if not (DESKTOP["active"] and DESKTOP["completed"]) or not get_settings().get("show_complete", True):
+        return
+    try:
+        lt = job.get("list_title")
+        if lt:
+            group = [j for j in JOBS.values() if j.get("list_title") == lt and j.get("folder") == job.get("folder")]
+            if any(j["status"] not in ("done", "error", "cancelled") for j in group if j is not job):
+                return
+            DESKTOP["completed"]({"batch": lt, "count": sum(1 for j in group if j["status"] == "done"),
+                                  "failed": sum(1 for j in group if j["status"] == "error"), "folder": job.get("folder"),
+                                  "id": job["id"]})
+        else:
+            DESKTOP["completed"](public(job))
+    except Exception as e:
+        activity("complete window failed", error=str(e)[:200])
+
+
 def remember(job: dict):
     """Store a finished job in the persistent history (newest first, max 200)."""
     keep = {k: job.get(k) for k in ("id", "url", "title", "platform", "mode", "status", "file", "files",
@@ -229,6 +331,12 @@ def remember(job: dict):
                                     "source", "request", "done_ts", "kind", "category", "part",
                                     "resumable", "downloaded", "custom_name", "queued_ts", "percent",
                                     "resume_next", "needs_refresh")}
+    if job.get("status") in ("done", "error", "cancelled") and not job.get("_logged"):
+        job["_logged"] = True
+        activity("download " + job["status"], job=job["id"], kind=job.get("kind") or "video", file=job.get("file"),
+                 size=job.get("size"), error=(job.get("error") or "").split("\n")[0][:200] or None, url=job.get("url"))
+        if job["status"] == "done":
+            announce_done(job)
     if job.get("status") in ("done", "error") and not job.get("_notified") and (job.get("source") or "app") in ("app", "phone"):
         job["_notified"] = True
         name = Path(job["file"]).name if job.get("file") else (job.get("title") or job.get("url"))
@@ -410,6 +518,37 @@ def clean_error(e) -> str:
 
 
 # ---------------- the download job ----------------
+def job_folder(data: dict) -> str:
+    """Where a new download goes: the folder chosen for it, else the folder set for its category, else the
+    download folder."""
+    if data.get("folder"):
+        return str(Path(data["folder"]).expanduser())
+    cat = data.get("category") or ("Music" if data.get("mode") == "audio" else ("Video" if data.get("kind") != "file" else ""))
+    cf = (get_settings().get("category_folders") or {}).get(cat)
+    return str(Path(cf).expanduser()) if cf else str(download_dir())
+
+
+ASK_SOURCES_SKIP = ("app", "phone", "list")
+
+
+def start_or_ask(job: dict, data: dict) -> None:
+    """Downloads handed over by the browser add-on: in the desktop app, first show the "Save as" window
+    (folder, name, category, Start download) - unless switched off in Options. Everything else starts now."""
+    src = data.get("source") or job.get("source") or "app"
+    if DESKTOP["active"] and DESKTOP["ask_save"] and src not in ASK_SOURCES_SKIP and get_settings().get("ask_save", True):
+        job["_data"] = data
+        job["status"] = "asking"
+        activity("asking where to save", job=job["id"], source=src, kind=job.get("kind"), url=job.get("url"))
+        try:
+            DESKTOP["ask_save"](public(job))
+            return
+        except Exception as e:
+            activity("save window failed", error=str(e)[:200])
+    activity("download queued", job=job["id"], source=src, kind=job.get("kind") or "video", url=job.get("url"),
+             folder=job.get("folder"))
+    enqueue(job, data)
+
+
 def new_job(data: dict) -> dict:
     url = data["url"]
     job = {
@@ -417,7 +556,7 @@ def new_job(data: dict) -> dict:
         "title": data.get("title") or "", "mode": data.get("mode", "video"),
         "status": "queued", "percent": 0, "speed": "", "eta": "", "file": None, "files": [],
         "error": None, "warning": None, "ts": time.time(), "cancel": False, "trim": None,
-        "folder": str(download_dir()), "thumbnail": data.get("thumbnail") or None, "size": None,
+        "folder": job_folder(data), "thumbnail": data.get("thumbnail") or None, "size": None,
         "source": data.get("source") or "app",
         "request": {k: v for k, v in data.items() if k not in ("source",)},
         "kind": data.get("kind") or "video",
@@ -599,6 +738,51 @@ def cleanup_leftovers(job: dict):
             pass
 
 
+LINKEDIN = re.compile(r"https?://(?:[\w-]+\.)?(?:linkedin\.com|lnkd\.in)/", re.I)
+
+
+def linkedin_video(url: str) -> dict | None:
+    """Second try for LinkedIn posts the engine can't read (sign-in wall, other link formats, lnkd.in short links):
+    LinkedIn's public embed page of the post shows the video. Returns {title, thumbnail, url, sources} or None."""
+    import html as _html
+    import urllib.request
+    try:
+        ua = {"User-Agent": dl.DEFAULT_UA}
+        if "lnkd.in/" in url:          # short link: follow it to the post
+            with urllib.request.urlopen(urllib.request.Request(url, headers=ua), timeout=15, context=udm_ssl()) as r:
+                url = r.geturl()
+        m = re.search(r"urn:li:(activity|ugcPost|share):(\d+)", url) or re.search(r"-(activity|ugcPost|share)-(\d+)-", url)
+        if not m:
+            return None
+        kinds = [m[1]] + [k for k in ("activity", "ugcPost", "share") if k != m[1]]
+        for k in kinds:
+            emb = f"https://www.linkedin.com/embed/feed/update/urn:li:{k}:{m[2]}"
+            try:
+                with urllib.request.urlopen(urllib.request.Request(emb, headers=ua), timeout=20, context=udm_ssl()) as r:
+                    page = r.read().decode("utf-8", "replace")
+            except Exception:
+                continue
+            v = re.search(r'<video[^>]+data-sources="([^"]+)"', page)
+            if not v:
+                continue
+            srcs = sorted(json.loads(_html.unescape(v[1])), key=lambda x: float(x.get("data-bitrate") or 0), reverse=True)
+            title = re.search(r"<title>([^<]*)</title>", page)
+            poster = re.search(r'data-poster-url="([^"]+)"', page)
+            if srcs and srcs[0].get("src"):
+                activity("linkedin fallback", post=f"{k}:{m[2]}", sources=len(srcs))
+                return {"title": _html.unescape(title[1]).strip() if title else f"LinkedIn video {m[2]}",
+                        "thumbnail": _html.unescape(poster[1]) if poster else None,
+                        "url": _html.unescape(srcs[0]["src"]), "sources": srcs}
+    except Exception as e:
+        activity("linkedin fallback failed", error=str(e)[:200])
+    return None
+
+
+def udm_ssl():
+    import udm_update
+    return udm_update.ssl_context()
+
+
 def run_job(job: dict, data: dict):
     mode = job["mode"]
     mac_compat = data.get("mac_compat", True)
@@ -659,6 +843,21 @@ def run_job(job: dict, data: dict):
                 attempt_extras = False
                 job["warning"] = "Subtitles or the cover image weren't available, so the video was saved without them."
                 continue
+            # LinkedIn post the engine couldn't read: take the video from the post's public embed page
+            if LINKEDIN.match(job["url"]) and not job.get("_li_retry"):
+                job["_li_retry"] = True
+                li = linkedin_video(job["url"])
+                if li:
+                    job["url"] = li["url"]
+                    job["title"] = job.get("title") or li["title"]
+                    continue
+            # a site changed and the engine can't read it: get the newest engine now and try once more
+            if FROZEN and not job.get("_engine_retry") and ENGINE_PROBLEM.search(msg):
+                job["_engine_retry"] = True
+                new = fetch_latest_engine(force=True)
+                if new and swap_engine(allow_job=job):
+                    activity("download retried with newer engine", job=job["id"], engine=new, url=job["url"])
+                    continue
             cleanup_leftovers(job)
             if job.get("trim") and ("ffmpeg exited" in msg or "postprocessing" in msg):
                 job.update(status="error", error=f"Couldn't cut {job['trim']}. Check the trim times - "
@@ -976,6 +1175,7 @@ def update_check(force: bool = False) -> dict:
             plain = ("UDM couldn't reach GitHub to check for updates. Check your internet connection and try again."
                      if not re.search(r"\b(403|rate limit)", why, re.I) else
                      "GitHub is busy right now (too many checks). Try again in an hour.")
+            activity("update check failed", error=why[:200])
             return {"error": f"{plain}\n\nDetails: {why}", "current": APP_VERSION}
         ok, why = udm_update.can_self_update()
         # A new release whose file for this computer isn't built yet (it appears a little later):
@@ -990,6 +1190,8 @@ def update_check(force: bool = False) -> dict:
                     why=wait if pending else (why or ("" if info.get("asset") else
                                                       "This version has no download for this computer.")))
         _UPDATE.update(t=time.time(), info=info)
+        activity("update check", newest=info.get("version"), newer=bool(info.get("newer")) or None,
+                 file_ready=bool(info.get("asset")) if info.get("newer") else None)
     return _UPDATE["info"]
 
 
@@ -1032,7 +1234,7 @@ def api_set_settings():
         except Exception as e:
             return jsonify(error=f"Can't save to that folder: {e}"), 400
         s["download_dir"] = str(d)
-    for k in ("resume_on_start", "close_to_tray", "notify", "auto_update_check"):
+    for k in ("resume_on_start", "close_to_tray", "notify", "auto_update_check", "ask_save", "show_complete"):
         if k in data:
             s[k] = bool(data[k])
     for k, lo, hi in (("max_concurrent", 1, 10), ("connections", 1, 16), ("speed_limit_kbps", 0, 10_000_000)):
@@ -1111,6 +1313,23 @@ def youtube_playlist_url(url: str) -> str | None:
     return None
 
 
+def focus_item(items: list[dict], url: str) -> int | None:
+    """The link was one video *inside* a playlist (e.g. a Bilibili part, a video with &list=…): which item it is."""
+    path = urllib.parse.urlsplit(url)
+    q = urllib.parse.parse_qs(path.query)
+    for it in items:
+        iid = str(it.get("id") or "")
+        if len(iid) >= 5 and (iid in path.path or iid in (q.get("v") or [""])[0]):
+            if "p" in q and it.get("url") and f"p={q['p'][0]}" not in it["url"]:
+                continue
+            return it["n"]
+    if "p" in q and q["p"][0].isdigit():         # Bilibili multi-part video: ?p=3
+        n = int(q["p"][0])
+        if any(it["n"] == n for it in items):
+            return n
+    return None
+
+
 def describe_list(raw: dict, url: str) -> dict:
     """A playlist, channel, Pinterest board or carousel -> every item with its title, length, picture and type.
     Picture-only items (most Pinterest pins) get the address of the full-size original picture."""
@@ -1142,6 +1361,7 @@ def describe_list(raw: dict, url: str) -> dict:
     pics = sum(1 for x in items if x["type"] == "image")
     kind = "board" if plat == "Pinterest" else ("playlist" if len(items) > 1 else "post")
     return {"title": raw.get("title") or raw.get("id") or "Playlist", "kind": kind, "platform": plat,
+            "focus": focus_item(items, url),
             "uploader": raw.get("uploader") or raw.get("channel") or "", "count": len(items),
             "videos": len(items) - pics, "pictures": pics, "items": items,
             "more": i + 1 >= MAX_LIST_ITEMS if items else False}
@@ -1153,8 +1373,12 @@ def api_info():
     url = (data.get("url") or "").strip()
     if not url:
         return jsonify(error="Please paste a link."), 400
+    want_list = bool(data.get("as_list"))          # "Download playlist" / "Download board" buttons
+    youtube = "youtube.com" in url or "youtu.be" in url
     try:
-        o = base_opts(data.get("cookies")) | {"extract_flat": "in_playlist"}
+        # Any site: if the link belongs to a playlist / board / collection / multi-part video, show its items.
+        # (YouTube single videos opened from a playlist stay single; the window offers "show the whole playlist".)
+        o = base_opts(data.get("cookies")) | {"extract_flat": "in_playlist", "noplaylist": youtube and not want_list}
         ref = (data.get("referer") or "").strip()
         if ref.startswith("http"):
             o["http_headers"] = {"Referer": ref}
@@ -1165,11 +1389,17 @@ def api_info():
                 lst = describe_list(raw, url)
                 if lst["count"] > 1:
                     first = lst["items"][0]
+                    activity("list read", kind=lst["kind"], platform=lst["platform"], items=lst["count"])
                     return jsonify(platform=lst["platform"], title=lst["title"], uploader=lst["uploader"],
                                    thumbnail=first.get("thumbnail"), duration=None, heights=[],
                                    items=lst["count"], has_subtitles=False, list=lst)
             info = ydl.process_ie_result(raw, download=False)
     except Exception as e:
+        li = linkedin_video(url) if LINKEDIN.match(url) else None
+        if li:
+            return jsonify(platform="LinkedIn", title=li["title"], uploader="", thumbnail=li["thumbnail"], duration=None,
+                           heights=[], items=1, has_subtitles=False)
+        activity("link couldn't be read", url=url, error=str(e).split("\n")[0][:200])
         return jsonify(error=clean_error(e)), 400
     entries = info.get("entries")
     entries = list(entries) if entries is not None else None
@@ -1187,6 +1417,7 @@ def api_info():
         items=len(entries) if entries else 1,
         has_subtitles=bool(first.get("subtitles")) or bool(first.get("automatic_captions")),
         playlist_url=youtube_playlist_url(url),
+        not_list=want_list or None,
     )
 
 
@@ -1205,6 +1436,7 @@ def api_download_list():
     width = max(2, len(str(max(int(x.get("n") or 0) for x in items))))
     source = data.get("source") or "app"
     ids = []
+    activity("list download", title=title, items=len(items), folder=str(folder), source=source)
     for x in items:
         n = int(x.get("n") or 0)
         base = safe_name(x.get("title") or "") or f"{title} {n:0{width}d}"
@@ -1247,10 +1479,49 @@ def api_download():
         return jsonify(error=str(err)), 400
     data["url"] = url
     job = new_job(data)
-    enqueue(job, data)
+    start_or_ask(job, data)
     if job["source"] in ("app", "phone"):
         desktop_notify("⬇️ Download started", job.get("title") or url)
     return jsonify(job_id=job["id"], folder=job["folder"])
+
+
+@app.post("/api/confirm/<job_id>")
+def api_confirm(job_id):
+    """Answer of the "Save as" window: start (with folder / name / category), later (paused) or cancel."""
+    job = JOBS.get(job_id)
+    if not job or job["status"] != "asking":
+        return jsonify(error="This download isn't waiting any more."), 404
+    d = request.get_json(force=True)
+    data = job.get("_data") or {}
+    action = d.get("action", "start")
+    if action == "cancel":
+        JOBS.pop(job_id, None)
+        activity("download cancelled before start", job=job_id)
+        return jsonify(ok=True)
+    if d.get("folder"):
+        job["folder"] = str(Path(d["folder"]).expanduser())
+        Path(job["folder"]).mkdir(parents=True, exist_ok=True)
+    if d.get("category"):
+        job["category"] = data["category"] = d["category"]
+        if d.get("remember_folder") and d.get("folder"):
+            s = get_settings()
+            s.setdefault("category_folders", {})[d["category"]] = job["folder"]
+            save_json(SETTINGS_FILE, s)
+    name = (d.get("filename") or "").strip()
+    if name:
+        if job.get("kind") == "file":
+            job.update(custom_name=name, filename_planned=name)
+            data["filename"] = name
+        else:
+            data["filename"] = Path(name).stem if Path(name).suffix.lower() in (".mp4", ".mkv", ".webm", ".mp3", ".m4a") else name
+    if action == "later":
+        job["status"] = "paused"
+        remember(job)
+        activity("download saved for later", job=job_id, folder=job["folder"])
+    else:
+        activity("download confirmed", job=job_id, folder=job["folder"], name=name or None, category=job.get("category"))
+        enqueue(job, data)
+    return jsonify(ok=True)
 
 
 @app.get("/api/progress/<job_id>")
@@ -1375,6 +1646,10 @@ def resume_interrupted() -> int:
 def startup():
     """Things to do once the server is running (used by the console app and the desktop app)."""
     threading.Thread(target=store_links, daemon=True).start()     # look up add-on install links in the background
+    activity("UDM started", version=APP_VERSION, engine=yt_dlp.version.__version__,
+             system=sys.platform, packaged=bool(FROZEN) or None)
+    if FROZEN:
+        threading.Thread(target=engine_watch, daemon=True).start()   # keeps the engine at the newest version
     for b in ("chrome", "firefox"):     # after an update: put the new add-on files where the browser loads them from
         try:
             extension_dir(b)
@@ -1725,7 +2000,7 @@ def api_fetch():
             job["status"] = "paused"
             remember(job)
         else:
-            enqueue(job, d)
+            start_or_ask(job, d)
         ids.append(job["id"])
     if (data.get("source") or "app") in ("app", "phone") and not data.get("start_paused"):
         desktop_notify("⬇️ Download started", f"{len(ids)} files" if len(ids) > 1 else (data.get("filename") or urls[0].split("?")[0].rsplit("/", 1)[-1]))

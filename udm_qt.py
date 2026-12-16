@@ -50,7 +50,7 @@ import app as core            # noqa: E402  - the UDM download engine
 import downloader as dl       # noqa: E402
 
 from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QObject, QRectF, QSettings,  # noqa: E402
-                            QSize, QSortFilterProxyModel, Qt, QTimer, Signal)
+                            QSize, QSortFilterProxyModel, Qt, QTimer, QUrl, Signal)
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QGuiApplication, QIcon,  # noqa: E402
                            QKeySequence, QPainter, QPalette, QPixmap)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,  # noqa: E402
@@ -126,7 +126,7 @@ def in_background(fn, done=None, fail=None):
                 on_ui(lambda: done(res))
         except Exception as e:
             if fail:
-                on_ui(lambda: fail(e))
+                on_ui(lambda err=e: fail(err))     # bind now: Python clears "e" when the except block ends
             else:
                 log("background error:", e)
     threading.Thread(target=run, daemon=True).start()
@@ -207,7 +207,7 @@ def status_text(j: dict) -> str:
         return "Link expired"
     return {"error": "Error", "cancelled": "Cancelled", "queued": "Queued", "pausing": "Stopping…",
             "connecting": "Connecting…", "starting": "Connecting…", "converting": "Converting…",
-            "processing": "Finishing…", "cancelling": "Cancelling…"}.get(st) or (
+            "processing": "Finishing…", "cancelling": "Cancelling…", "asking": "Waiting for you…"}.get(st) or (
         f"Paused {round(j.get('percent') or 0)}%" if st == "paused" else
         "Downloading…" if j.get("indeterminate") else f"{(j.get('percent') or 0):.1f}%")
 
@@ -468,12 +468,250 @@ class AddUrlDialog(QDialog):
             self.err.setText(str(e))
 
 
+CATEGORY_NAMES = ["Video", "Music", "Documents", "Compressed", "Programs", "Images", "Other"]
+CATEGORY_ICONS = {"Video": "🎬", "Music": "🎵", "Documents": "📄", "Compressed": "🗜️", "Programs": "💿",
+                  "Images": "🖼️", "Other": "📦"}
+
+
+def reveal_path(path: str) -> None:
+    """Show a file in Explorer / Finder (selected), or open a folder."""
+    p = Path(path)
+    try:
+        if p.is_file():
+            if sys.platform.startswith("win"):
+                subprocess.Popen(["explorer", "/select,", str(p)])
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", str(p)])
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(p.parent)))
+        else:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(p)))
+    except Exception:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(p if p.is_dir() else p.parent)))
+
+
+class SaveDialog(QDialog):
+    """Before a download from the browser starts: where to save it, its name and category, then Start."""
+
+    def __init__(self, parent, job: dict):
+        super().__init__(parent)
+        self.job = job
+        self.setWindowTitle("Save download")
+        self.setMinimumWidth(620)
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        s = core.get_settings()
+        self.cat_folders = s.get("category_folders") or {}
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        head = QHBoxLayout()
+        self.icon = QLabel()
+        self.icon.setFixedSize(52, 52)
+        self.icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.icon.setStyleSheet(f"font-size:28px;background:{BRAND.name()}22;border-radius:12px")
+        head.addWidget(self.icon)
+        info = QVBoxLayout()
+        kind = "Video" if job.get("kind") != "file" else "File"
+        name = job.get("filename") or job.get("title") or Path(urllib.parse.urlsplit(job.get("url") or "").path).name or "download"
+        t = QLabel(f"<b style='font-size:15px'>{html_escape(name)}</b>")
+        t.setWordWrap(True)
+        info.addWidget(t)
+        self.size = QLabel(f"{kind} · from {html_escape(urllib.parse.urlsplit(job.get('url') or '').netloc or 'the browser')}")
+        self.size.setStyleSheet("color:gray")
+        info.addWidget(self.size)
+        head.addLayout(info, 1)
+        lay.addLayout(head)
+
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        self.name = QLineEdit(name)
+        form.addRow("File name:", self.name)
+        self.cat = QComboBox()
+        for c in CATEGORY_NAMES:
+            self.cat.addItem(f"{CATEGORY_ICONS[c]}  {c}", c)
+        cat = job.get("category") or "Other"
+        self.cat.setCurrentIndex(max(0, CATEGORY_NAMES.index(cat) if cat in CATEGORY_NAMES else 6))
+        self.cat.currentIndexChanged.connect(self.cat_changed)
+        form.addRow("Category:", self.cat)
+        frow = QHBoxLayout()
+        self.folder = QComboBox()
+        self.folder.setEditable(True)
+        recent = [f for f in (QSettings("PixelMonkLab", "UDM").value("recent_folders") or []) if f]
+        for f in dict.fromkeys([job.get("folder") or s.get("download_dir", "")] + list(recent)):
+            if f:
+                self.folder.addItem(f)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self.browse)
+        frow.addWidget(self.folder, 1)
+        frow.addWidget(browse)
+        form.addRow("Save to:", frow)
+        lay.addLayout(form)
+        self.remember = QCheckBox()
+        lay.addWidget(self.remember)
+        self.dont_ask = QCheckBox("Don't ask again – start browser downloads right away (can be changed in Options)")
+        lay.addWidget(self.dont_ask)
+        self.err = QLabel()
+        self.err.setStyleSheet(f"color:{ERR.name()}")
+        lay.addWidget(self.err)
+
+        row = QHBoxLayout()
+        cancel = QPushButton("Cancel")
+        later = QPushButton("Download later")
+        go = QPushButton("⬇  Start download")
+        go.setDefault(True)
+        go.setMinimumHeight(34)
+        go.setStyleSheet(f"QPushButton{{background:{BRAND.name()};color:white;border-radius:8px;padding:6px 18px;font-weight:600}}")
+        cancel.clicked.connect(lambda: self.answer("cancel"))
+        later.clicked.connect(lambda: self.answer("later"))
+        go.clicked.connect(lambda: self.answer("start"))
+        row.addWidget(cancel)
+        row.addStretch()
+        row.addWidget(later)
+        row.addWidget(go)
+        lay.addLayout(row)
+        self.cat_changed()
+        self.answered = False
+        if job.get("kind") == "file":
+            in_background(lambda: probe_size(job.get("url"), job.get("referer") or ""), self.got_size, lambda e: None)
+
+    def got_size(self, n):
+        if n:
+            self.size.setText(self.size.text() + f" · {human_size(n)}")
+
+    def cat_changed(self):
+        c = self.cat.currentData()
+        self.icon.setText(CATEGORY_ICONS.get(c, "📦"))
+        self.remember.setText(f"Always save {c} downloads in this folder")
+        if self.cat_folders.get(c):
+            self.folder.setCurrentText(self.cat_folders[c])
+
+    def browse(self):
+        d = QFileDialog.getExistingDirectory(self, "Save to", self.folder.currentText())
+        if d:
+            self.folder.setCurrentText(d)
+
+    def answer(self, action):
+        self.answered = True
+        folder = self.folder.currentText().strip()
+        try:
+            API.post(f"/api/confirm/{self.job['id']}", {"action": action, "folder": folder, "filename": self.name.text().strip(),
+                                                        "category": self.cat.currentData(),
+                                                        "remember_folder": self.remember.isChecked()})
+            if self.dont_ask.isChecked():
+                API.post("/api/settings", {"ask_save": False})
+            if action != "cancel" and folder:
+                st = QSettings("PixelMonkLab", "UDM")
+                rec = [folder] + [f for f in (st.value("recent_folders") or []) if f and f != folder]
+                st.setValue("recent_folders", rec[:6])
+        except Exception as e:
+            self.err.setText(str(e))
+            return
+        self.accept()
+
+    def reject(self):
+        if not self.answered:      # closing the window = cancel this download
+            try:
+                API.post(f"/api/confirm/{self.job['id']}", {"action": "cancel"})
+            except Exception:
+                pass
+        super().reject()
+
+
+def probe_size(url, referer=""):
+    """Size of a file before downloading (HEAD request), or None."""
+    import urllib.request
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0", **({"Referer": referer} if referer else {})})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        return int(r.headers.get("Content-Length") or 0) or None
+
+
+def html_escape(t: str) -> str:
+    return (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+class CompleteDialog(QDialog):
+    """Download complete: open the file, show it in Explorer / Finder, or close."""
+
+    def __init__(self, parent, info: dict):
+        super().__init__(parent)
+        self.setWindowTitle("Download complete")
+        self.setMinimumWidth(500)
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+        head = QHBoxLayout()
+        ok = QLabel("✓")
+        ok.setFixedSize(48, 48)
+        ok.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        ok.setStyleSheet("font-size:26px;color:white;background:#22B573;border-radius:24px;font-weight:700")
+        head.addWidget(ok)
+        col = QVBoxLayout()
+        batch = info.get("batch")
+        file = info.get("file") or ""
+        self.target = file if file and Path(file).exists() else (info.get("folder") or "")
+        if batch:
+            title = f"{info.get('count', 0)} items downloaded"
+            sub = f"“{batch}”" + (f" · {info['failed']} failed" if info.get("failed") else "")
+        else:
+            title = "Download complete"
+            sub = Path(file).name if file else (info.get("title") or "")
+        t = QLabel(f"<b style='font-size:16px'>{html_escape(title)}</b>")
+        col.addWidget(t)
+        n = QLabel(html_escape(sub))
+        n.setWordWrap(True)
+        col.addWidget(n)
+        head.addLayout(col, 1)
+        lay.addLayout(head)
+        folder = info.get("folder") or (str(Path(file).parent) if file else "")
+        meta = []
+        if info.get("size"):
+            meta.append(human_size(info["size"]))
+        if folder:
+            meta.append(f"Saved in: {folder}")
+        m = QLabel(" · ".join(meta))
+        m.setStyleSheet("color:gray")
+        m.setWordWrap(True)
+        lay.addWidget(m)
+        self.quiet = QCheckBox("Don't show this window again")
+        lay.addWidget(self.quiet)
+        row = QHBoxLayout()
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        row.addWidget(close)
+        row.addStretch()
+        reveal = QPushButton("📂  Open folder" if batch else ("📂  Show in Finder" if IS_MAC else "📂  Show in folder"))
+        reveal.clicked.connect(lambda: (reveal_path(self.target if not batch else folder), self.accept()))
+        row.addWidget(reveal)
+        if not batch and file:
+            op = QPushButton("▶  Open")
+            op.setDefault(True)
+            op.setStyleSheet(f"QPushButton{{background:{BRAND.name()};color:white;border-radius:8px;padding:6px 18px;font-weight:600}}")
+            op.clicked.connect(lambda: (QDesktopServices.openUrl(QUrl.fromLocalFile(file)), self.accept()))
+            row.addWidget(op)
+        lay.addLayout(row)
+
+    def done(self, r):
+        if self.quiet.isChecked():
+            try:
+                API.post("/api/settings", {"show_complete": False})
+            except Exception:
+                pass
+        super().done(r)
+
+
 class VideoDialog(QDialog):
     """Download a video (or its audio) from YouTube, Instagram, Pinterest, streams … with all options."""
 
-    def __init__(self, parent, url="", referer="", name=""):
+    MODES = {
+        "playlist": ("Download a playlist",
+                     "Paste a playlist link – YouTube, Bilibili, Vimeo, SoundCloud, Dailymotion, a channel or collection…"),
+        "board": ("Download a Pinterest board", "Paste the link of a Pinterest board – every pin, videos and pictures"),
+    }
+
+    def __init__(self, parent, url="", referer="", name="", mode=""):
         super().__init__(parent)
-        self.setWindowTitle("Video downloader")
+        self.mode = mode
+        self.setWindowTitle(self.MODES[mode][0] if mode in self.MODES else "Video downloader")
         self.setMinimumWidth(720)
         self.info = None
         self.prefs = QSettings("PixelMonkLab", "UDM")
@@ -481,7 +719,8 @@ class VideoDialog(QDialog):
 
         top = QHBoxLayout()
         self.url = QLineEdit(url)
-        self.url.setPlaceholderText("Paste a YouTube, Instagram, Pinterest or video link…")
+        self.url.setPlaceholderText(self.MODES[mode][1] if mode in self.MODES else
+                                    "Paste a video, playlist or Pinterest board link from any site…")
         paste = QPushButton("Paste")
         fetch = QPushButton("Fetch")
         paste.clicked.connect(lambda: (self.url.setText(QGuiApplication.clipboard().text().strip()), self.fetch()))
@@ -498,7 +737,9 @@ class VideoDialog(QDialog):
         self.thumb.setFrameShape(QFrame.Shape.StyledPanel)
         self.thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
         meta = QVBoxLayout()
-        self.title = QLabel("Paste a link and click Fetch to see the video.")
+        self.title = QLabel({"playlist": "Paste a playlist link and click Fetch to see all its videos.",
+                             "board": "Paste a Pinterest board link and click Fetch to see all its pins."}.get(
+            mode, "Paste a link and click Fetch to see the video (or every item of a playlist / board)."))
         self.title.setWordWrap(True)
         f = self.title.font()
         f.setBold(True)
@@ -548,6 +789,9 @@ class VideoDialog(QDialog):
         self.listbox.setVisible(False)
         lay.addWidget(self.listbox, 1)
         self.list_info = None
+        self.list_mode_hint = mode in self.MODES
+        if self.list_mode_hint:
+            QTimer.singleShot(0, lambda: (self.trim.setVisible(False), self.all_items.setVisible(False)))
 
         grid = QGridLayout()
         self.r_video = QRadioButton("🎬 Video (MP4)")
@@ -626,6 +870,16 @@ class VideoDialog(QDialog):
         eg.addWidget(self.subs, 2, 0)
         eg.addWidget(self.fname, 2, 1)
         eg.addWidget(self.ref, 3, 0, 1, 2)
+        frow = QHBoxLayout()
+        self.save_to = QLineEdit(core.get_settings().get("download_dir", ""))
+        self.save_to.setPlaceholderText("Download folder")
+        pick = QPushButton("Browse…")
+        pick.clicked.connect(lambda: (lambda d: d and self.save_to.setText(d))(
+            QFileDialog.getExistingDirectory(self, "Save to", self.save_to.text())))
+        frow.addWidget(QLabel("Save to:"))
+        frow.addWidget(self.save_to, 1)
+        frow.addWidget(pick)
+        eg.addLayout(frow, 4, 0, 1, 2)
         lay.addWidget(ex)
 
         self.err = QLabel()
@@ -671,7 +925,8 @@ class VideoDialog(QDialog):
         self.err.setText("")
         self.title.setText("Fetching… (a long playlist or board can take a moment)")
         self.meta.setText("")
-        body = {"url": url, "cookies": self.login.currentData(), "referer": self.ref.text().strip()}
+        body = {"url": url, "cookies": self.login.currentData(), "referer": self.ref.text().strip(),
+                "as_list": self.mode in self.MODES}
         in_background(lambda: API.post("/api/info", body), self.got_info, self.info_failed)
 
     def info_failed(self, e):
@@ -681,6 +936,9 @@ class VideoDialog(QDialog):
     def got_info(self, info):
         self.info = info
         self.show_list(info.get("list"))
+        if info.get("not_list") and not info.get("list"):
+            what = "Pinterest board" if self.mode == "board" else "playlist"
+            self.err.setText(f"This link is a single video, not a {what}. You can still download it below.")
         self.pl_btn.setVisible(bool(info.get("playlist_url")) and not info.get("list"))
         title = info.get("title") or "Untitled"
         if re.match(r"^(master|index|playlist|manifest)\b", title, re.I) and self.fname.text().strip():
@@ -747,6 +1005,16 @@ class VideoDialog(QDialog):
             self.l_filter.setCurrentIndex(0)
             self.l_numbered.setChecked(lst["kind"] == "playlist")
             notes = []
+            if lst.get("focus"):
+                # the link was one video inside a playlist: tick just that one, offer the rest
+                for i in range(self.l_list.count()):
+                    w = self.l_list.item(i)
+                    w.setCheckState(Qt.CheckState.Checked if w.data(Qt.ItemDataRole.UserRole)["n"] == lst["focus"]
+                                    else Qt.CheckState.Unchecked)
+                    if w.data(Qt.ItemDataRole.UserRole)["n"] == lst["focus"]:
+                        self.l_list.scrollToItem(w)
+                notes.append(f"This link is item {lst['focus']} of a playlist with {lst['count']} items – only it is "
+                             "ticked. Click “Select all” to download them all.")
             if lst["pictures"]:
                 notes.append("Pictures are saved in their full original size.")
             if lst.get("more"):
@@ -802,7 +1070,8 @@ class VideoDialog(QDialog):
                 "mode": mode, "quality": self.quality.currentData(), "audio_format": self.afmt.currentData(),
                 "cookies": self.login.currentData(), "mac_compat": self.compat.isChecked(),
                 "numbered": self.l_numbered.isChecked(), "save_thumbnail": self.cover.isChecked(),
-                "embed_cover": self.embed.isChecked(), "subtitles": self.subs.currentData(), "source": "app"}
+                "embed_cover": self.embed.isChecked(), "subtitles": self.subs.currentData(), "source": "app",
+                "folder": self.save_to.text().strip() or None}
         try:
             API.post("/api/download-list", body)
         except Exception as e:
@@ -856,7 +1125,8 @@ class VideoDialog(QDialog):
                 "embed_cover": self.embed.isChecked(), "subtitles": self.subs.currentData(),
                 "start": start, "end": end, "precise": self.precise.isChecked(),
                 "filename": self.fname.text().strip(), "referer": self.ref.text().strip(), "source": "app",
-                "title": (self.info or {}).get("title") or "", "thumbnail": (self.info or {}).get("thumbnail") or ""}
+                "title": (self.info or {}).get("title") or "", "thumbnail": (self.info or {}).get("thumbnail") or "",
+                "folder": self.save_to.text().strip() or None}
         try:
             API.post("/api/download", body)
         except Exception as e:
@@ -980,9 +1250,12 @@ class OptionsDialog(QDialog):
         self.login = QCheckBox("Start UDM when I log in (in the tray)")
         self.notify = QCheckBox("Show notifications when downloads start and finish")
         self.upd = QCheckBox("Check for new UDM versions automatically")
+        self.ask = QCheckBox("Ask where to save before a download from the browser starts")
+        self.done_win = QCheckBox("Show the “Download complete” window")
         for w, k, d in ((self.resume, "resume_on_start", True), (self.tray, "close_to_tray", True),
                         (self.login, "start_at_login", False), (self.notify, "notify", True),
-                        (self.upd, "auto_update_check", True)):
+                        (self.upd, "auto_update_check", True), (self.ask, "ask_save", True),
+                        (self.done_win, "show_complete", True)):
             w.setChecked(bool(s.get(k, d)))
             v.addWidget(w)
         v.addStretch()
@@ -1014,7 +1287,8 @@ class OptionsDialog(QDialog):
                                        "connections": self.conn.currentData(), "speed_limit_kbps": self.limit.value(),
                                        "resume_on_start": self.resume.isChecked(), "close_to_tray": self.tray.isChecked(),
                                        "start_at_login": self.login.isChecked(), "notify": self.notify.isChecked(),
-                                       "auto_update_check": self.upd.isChecked()})
+                                       "auto_update_check": self.upd.isChecked(), "ask_save": self.ask.isChecked(),
+                                       "show_complete": self.done_win.isChecked()})
             self.accept()
         except Exception as e:
             self.err.setText(str(e))
@@ -1399,7 +1673,11 @@ class MainWindow(QMainWindow):
             return a
 
         self.a_add = act("Add URL", "➕", lambda: self.add_url(), "Ctrl+N", "Download any link (Ctrl+N)")
-        self.a_video = act("Video", "🎬", lambda: self.video(), "Ctrl+Shift+V", "Video downloader – YouTube, Instagram, Pinterest…")
+        self.a_video = act("Video", "🎬", lambda: self.video(), "Ctrl+Shift+V", "Video downloader – any site")
+        self.a_playlist = act("Playlist", "📋", lambda: self.video(mode="playlist"), "Ctrl+Shift+L",
+                              "Download a whole playlist – YouTube, Bilibili, Vimeo, SoundCloud…")
+        self.a_board = act("Board", "📌", lambda: self.video(mode="board"), "Ctrl+Shift+B",
+                           "Download a complete Pinterest board – every pin")
         self.a_resume = act("Resume", "▶️", lambda: self.do("resume"))
         self.a_stop = act("Stop", "⏸️", lambda: self.do("stop"))
         self.a_stopall = act("Stop all", "⏹️", self.stop_all)
@@ -1411,7 +1689,7 @@ class MainWindow(QMainWindow):
         self.a_phone = act("Phone", "📱", lambda: PhoneDialog(self).exec())
         self.a_addon = act("Browser add-on", "🧩", lambda: AddonDialog(self).exec())
         self.a_update = act("Updates", "⬆️", lambda: self.check_updates(manual=True), tip="Check for a new UDM version")
-        for a in (self.a_add, self.a_video, None, self.a_resume, self.a_stop, self.a_stopall, None, self.a_delete,
+        for a in (self.a_add, self.a_video, self.a_playlist, self.a_board, None, self.a_resume, self.a_stop, self.a_stopall, None, self.a_delete,
                   self.a_deldone, None, self.a_startq, self.a_folder, self.a_options, None, self.a_phone, self.a_addon,
                   self.a_update):
             tb.addSeparator() if a is None else tb.addAction(a)
@@ -1422,6 +1700,8 @@ class MainWindow(QMainWindow):
         m = mb.addMenu("&Tasks")
         m.addAction(self.a_add)
         m.addAction(self.a_video)
+        m.addAction(self.a_playlist)
+        m.addAction(self.a_board)
         m.addSeparator()
         quit_a = QAction("Quit UDM (downloads pause)", self)
         quit_a.setMenuRole(QAction.MenuRole.QuitRole)       # Mac: UDM > Quit (Cmd+Q)
@@ -1450,6 +1730,10 @@ class MainWindow(QMainWindow):
         news = QAction("What's new in this version", self)
         news.triggered.connect(self.show_current_notes)
         m.addAction(news)
+        logs = QAction("Activity log (what UDM did in the background)", self)
+        logs.triggered.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(core.ACTIVITY_FILE)))
+                               if core.ACTIVITY_FILE.exists() else message(self, "Activity log", "Nothing logged yet."))
+        m.addAction(logs)
         guide = QAction("How to use UDM", self)
         guide.triggered.connect(lambda: QDesktopServices.openUrl(
             "https://github.com/PixelMonkLab/UDM-Universal-Download-Manager-#readme"))
@@ -1770,8 +2054,8 @@ class MainWindow(QMainWindow):
         AddUrlDialog(self, prefill).exec()
         self.refresh()
 
-    def video(self, url="", referer="", name=""):
-        VideoDialog(self, url, referer, name).exec()
+    def video(self, url="", referer="", name="", mode=""):
+        VideoDialog(self, url, referer, name, mode).exec()
         self.refresh()
 
     # drag & drop a link onto the window
@@ -2077,6 +2361,18 @@ def ask_terms(win) -> None:
     box.open()
 
 
+_OPEN_WINDOWS: list = []
+
+
+def open_window(w: QDialog) -> None:
+    """Show a non-blocking window on top (Save download / Download complete) and keep it alive while open."""
+    _OPEN_WINDOWS.append(w)
+    w.finished.connect(lambda _r: _OPEN_WINDOWS.remove(w) if w in _OPEN_WINDOWS else None)
+    w.show()
+    w.raise_()
+    w.activateWindow()
+
+
 def main(qapp: QApplication | None = None, splash=None):
     global BRIDGE, TRAY
     args = sys.argv[1:]
@@ -2100,7 +2396,9 @@ def main(qapp: QApplication | None = None, splash=None):
     core.DESKTOP.update(active=True, tray=TRAY is not None, notify=notify, set_login=set_start_at_login,
                         show=lambda payload=None: on_ui(lambda: win.bring_to_front(payload)),
                         quit=lambda: on_ui(win.quit_app),
-                        install_update=lambda info: on_ui(lambda: UpdateDialog(win, info).update_now()))
+                        install_update=lambda info: on_ui(lambda: UpdateDialog(win, info).update_now()),
+                        ask_save=lambda job: on_ui(lambda: open_window(SaveDialog(win, job))),
+                        completed=lambda info: on_ui(lambda: open_window(CompleteDialog(win, info))))
     try:
         start_server()        # for the browser add-on and the phone (after the hooks above are ready)
     except (OSError, SystemExit) as e:          # werkzeug exits when the port is taken
