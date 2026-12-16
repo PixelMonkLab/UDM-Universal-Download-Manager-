@@ -9,8 +9,10 @@
   let settings = Object.assign({}, VG.DEFAULTS);
   VG.getSettings().then(s => { settings = s; });
   api.storage.onChanged.addListener(ch => {
-    if (ch.settings) { settings = Object.assign({}, VG.DEFAULTS, ch.settings.newValue); if (!settings.video_panel) hide(true); }
+    if (ch.settings) { settings = Object.assign({}, VG.DEFAULTS, ch.settings.newValue); if (!panelOn()) hide(true); }
   });
+
+  const panelOn = () => settings.video_panel !== false && VG.buttonsOn(settings);
 
   // ---------- the panel (in its own shadow DOM so the website's styles can't touch it) ----------
   const CSS = `
@@ -55,7 +57,7 @@
   const logo = el("img", "logo"); logo.src = api.runtime.getURL("icons/32.png"); logo.alt = "";
   dl.append(logo, el("span", "", "Download this video"));
   dl.title = "Download with UDM";
-  const x = el("button", "x", "✕"); x.title = "Hide for this video";
+  const x = el("button", "x", "✕"); x.title = "Hide or turn off this button";
   bar.append(dl, x);
   const menu = el("div", "menu");
   box.append(bar, menu);
@@ -89,7 +91,7 @@
     requestAnimationFrame(place);
   }
   function show(v) {
-    if (!settings.video_panel || dismissed.has(v) || !big(v)) return;
+    if (!panelOn() || dismissed.has(v) || !big(v)) return;
     if (video !== v) { video = v; closeMenu(); }
     attach();
     box.classList.add("show");
@@ -116,7 +118,7 @@
     if (raf) return;
     raf = requestAnimationFrame(() => {
       raf = 0;
-      if (!settings.video_panel) return;
+      if (!panelOn()) return;
       // players often cover the video with their own controls, so compare positions instead of hover targets
       for (const v of document.querySelectorAll("video")) {
         const r = v.getBoundingClientRect();
@@ -131,7 +133,26 @@
   document.addEventListener("fullscreenchange", () => { attach(); if (video) requestAnimationFrame(place); });
   addEventListener("scroll", () => video && requestAnimationFrame(place), { passive: true, capture: true });
 
-  x.onclick = (e) => { e.stopPropagation(); if (video) dismissed.add(video); hide(true); };
+  x.onclick = (e) => { e.stopPropagation(); menuOpen ? closeMenu() : openOffMenu(); };
+  function offItem(label, sub, fn) {
+    const b = el("button", "item"); b.append(el("span", "", label), el("small", "", sub));
+    b.onclick = (e) => { e.stopPropagation(); fn(); };
+    return b;
+  }
+  function openOffMenu() {
+    menuOpen = true; menu.classList.add("open"); clearTimeout(hideTimer);
+    const site = VG.siteKey(location.href);
+    setMenu(el("h4", "", "Hide this button"),
+      offItem("Hide for this video", "", () => { if (video) dismissed.add(video); hide(true); }),
+      offItem("Don't show on " + site, "this site", async () => {
+        const s = await VG.getSettings();
+        await VG.saveSettings({ buttons_off_sites: [...new Set([...(s.buttons_off_sites || []), site])] });
+        hide(true);
+      }),
+      offItem("Turn off everywhere", "all sites", async () => { await VG.saveSettings({ video_panel: false }); hide(true); }),
+      el("div", "sep"),
+      el("div", "msg", "Turn it back on any time: click the UDM icon → “Buttons on videos”."));
+  }
   dl.onclick = (e) => { e.stopPropagation(); menuOpen ? closeMenu() : openMenu(); };
   document.addEventListener("mousedown", e => { if (menuOpen && !e.composedPath().includes(host)) closeMenu(); }, true);
 

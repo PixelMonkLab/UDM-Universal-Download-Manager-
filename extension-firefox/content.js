@@ -177,7 +177,7 @@
 
   // ---------------- per-post buttons in the Instagram feed ----------------
   function scanInstagramFeed() {
-    if (!/instagram\.com$/.test(location.hostname) || !settings.show_button) return;
+    if (!/instagram\.com$/.test(location.hostname) || !settings.show_button || !VG.buttonsOn(settings)) return;
     document.querySelectorAll("article").forEach(art => {
       if (art.__vg) return;
       const link = Array.from(art.querySelectorAll("a[href]")).map(a => a.href).find(h => VG.siteOf(h) === "Instagram");
@@ -221,7 +221,7 @@
   // ---------------- keep in sync with single-page navigation ----------------
   function tick() {
     const target = VG.siteOf(location.href) ? location.href : null;
-    const visible = !!target && settings.show_button && !document.fullscreenElement;
+    const visible = !!target && settings.show_button && VG.buttonsOn(settings) && !document.fullscreenElement;
     if (visible && !host.isConnected) (document.body || document.documentElement).appendChild(host);
     host.style.display = visible ? "" : "none";
     if (target !== currentUrl) {

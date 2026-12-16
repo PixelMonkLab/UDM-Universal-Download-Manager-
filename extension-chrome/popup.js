@@ -93,6 +93,7 @@ async function loadTab() {
     show("preview", false); show("perr", false); show("pageEmpty", true);
     renderList(null);
     offerPageList(tab.url || "");
+    paintQuick();
     $("pageEmpty").textContent = "Open a YouTube, Instagram or Pinterest video, or paste a link:";
     if (/^https?:/.test(tab.url || "") && !tab.url.startsWith(VG.BASE)) {
       $("url").value = VG.cleanUrl(tab.url);
@@ -105,6 +106,7 @@ async function loadTab() {
 
 /* ---------------- download tab ---------------- */
 function applySettingsToUI() {
+  try { paintQuick(); } catch (e) {}
   document.querySelectorAll("#mode button").forEach(b => b.classList.toggle("on", b.dataset.v === settings.mode));
   show("qWrap", settings.mode === "video"); show("aWrap", settings.mode === "audio");
   $("quality").value = settings.quality; if (!$("quality").value) $("quality").value = "best";
@@ -420,6 +422,36 @@ async function paintSettings() {
 }
 $("dock").onchange = async () => { await save({ dock: $("dock").checked }); VG.send({ type: "applyDock" }).catch(() => {}); };
 $("btn").onchange = () => save({ show_button: $("btn").checked });
+// one easy switch for both on-video buttons, plus "off on this site"
+function paintQuick() {
+  const on = settings.show_button !== false || settings.video_panel !== false;
+  $("qOn").checked = on;
+  const site = currentTab && /^https?:/.test(currentTab.url || "") ? VG.siteKey(currentTab.url) : "";
+  const offHere = site && (settings.buttons_off_sites || []).includes(site);
+  show("qSite", on && !!site);
+  if (site) {
+    $("qSiteTxt").textContent = offHere ? `Off on ${site}.` : `On ${site}:`;
+    $("qSiteBtn").textContent = offHere ? "Turn on here" : "Turn off on this site";
+    $("qSiteBtn").onclick = () => {
+      const list = new Set(settings.buttons_off_sites || []);
+      offHere ? list.delete(site) : list.add(site);
+      save({ buttons_off_sites: [...list] });
+    };
+  }
+  $("qSub").textContent = !on ? "Off everywhere. Tick to show the ⬇ Download button over videos again."
+    : "The ⬇ Download button that appears over videos";
+  const offs = settings.buttons_off_sites || [];
+  $("offSites").textContent = "";
+  if (offs.length) {
+    $("offSites").append("Turned off on: ");
+    offs.forEach((h, i) => {
+      const b = el("button", "link", h + " ✕"); b.title = "Turn it on again on " + h;
+      b.onclick = () => save({ buttons_off_sites: offs.filter(x => x !== h) });
+      $("offSites").append(b, i < offs.length - 1 ? " · " : "");
+    });
+  }
+}
+$("qOn").onchange = () => save({ show_button: $("qOn").checked, video_panel: $("qOn").checked });
 $("vpanel").onchange = () => save({ video_panel: $("vpanel").checked });
 $("nStart").onchange = () => save({ notify_start: $("nStart").checked });
 $("nDone").onchange = () => save({ notify_done: $("nDone").checked });
