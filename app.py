@@ -217,8 +217,8 @@ ENGINE_PROBLEM = re.compile(r"unable to extract|failed to extract|nsig|signature
                             r"available|no video formats|http error 403|please update|update yt-dlp|is not a valid url", re.I)
 
 APP_PORT = 5757  # fixed port the browser extension talks to (5000 clashes with macOS AirPlay)
-APP_VERSION = "1.1.4-beta"
-VERSION_LABEL = "1.1.4 Beta"
+APP_VERSION = "1.1.5-beta"
+VERSION_LABEL = "1.1.5 Beta"
 PHONE_PORT = 5758  # used only when "Phone access" is switched on
 HERE = BUNDLE
 DATA_DIR = Path.home() / ".udm"
