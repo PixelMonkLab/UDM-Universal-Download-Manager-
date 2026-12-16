@@ -6,8 +6,11 @@ GitHub secrets AMO_JWT_ISSUER and AMO_JWT_SECRET (see store/STORE_LISTING.md).
 
     python tools/sign_firefox.py v1.1.0-beta
 
-The add-on is signed as "self-distributed" (unlisted): Mozilla checks it automatically, usually within
-minutes, and it is not shown publicly on addons.mozilla.org. Results in dist-addons/:
+By default every release is sent to the Firefox Add-ons store (addons.mozilla.org, "listed"):
+Mozilla reviews it (usually within a day or two) and then everyone who installed UDM from the store
+gets the update automatically. Nothing to download here in that case.
+
+Set AMO_CHANNEL=unlisted to get a "self-distributed" signed file instead. Results in dist-addons/:
     UDM-addon-firefox.xpi     the signed add-on (open it in Firefox -> Add)
     firefox-updates.json      lets Firefox update the add-on by itself from the newest release
 """
@@ -22,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
@@ -51,6 +55,99 @@ def amo_get(path_or_url: str, issuer: str, secret: str, raw=False):
     return data if raw else json.loads(data)
 
 
+def amo_send(method: str, path: str, issuer: str, secret: str, body=None, files=None):
+    """Send to addons.mozilla.org and return (status, json). Mozilla's own error text is kept, not hidden."""
+    url = AMO + path
+    headers = {"Authorization": "JWT " + jwt(issuer, secret)}
+    if files:                                         # multipart/form-data
+        b = uuid.uuid4().hex
+        parts = []
+        for k, v in (body or {}).items():
+            parts.append(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+        for k, (name, blob) in files.items():
+            parts.append(f'--{b}\r\nContent-Disposition: form-data; name="{k}"; filename="{name}"\r\n'
+                         f'Content-Type: application/zip\r\n\r\n'.encode() + blob + b"\r\n")
+        data = b"".join(parts) + f"--{b}--\r\n".encode()
+        headers["Content-Type"] = "multipart/form-data; boundary=" + b
+    else:
+        data = json.dumps(body or {}).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        txt = e.read().decode("utf-8", "replace")
+        try:
+            return e.code, json.loads(txt)
+        except Exception:
+            return e.code, {"detail": txt[:800]}
+
+
+def store_zip(src: Path) -> bytes:
+    """The add-on as a zip for the store: the same files, without the self-hosted update_url
+    (Mozilla does the updates for store installs and rejects listed versions that carry one)."""
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(src.rglob("*")):
+            if not f.is_file():
+                continue
+            rel = f.relative_to(src).as_posix()
+            data = f.read_bytes()
+            if rel == "manifest.json":
+                m = json.loads(data)
+                m.get("browser_specific_settings", {}).get("gecko", {}).pop("update_url", None)
+                data = json.dumps(m, indent=2, ensure_ascii=False).encode()
+            z.writestr(rel, data)
+    return buf.getvalue()
+
+
+def release_notes(version: str) -> str:
+    """The newest section of RELEASE_NOTES.md as plain text for the store's "what's new"."""
+    import re
+    try:
+        txt = (ROOT / "RELEASE_NOTES.md").read_text(encoding="utf-8")
+    except Exception:
+        return f"UDM {version}"
+    parts = re.split(r"\n(?=## )", "\n" + txt)
+    top = next((p for p in parts if p.strip().startswith("## ")), txt)
+    top = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", top).replace("**", "").replace("`", "").strip()
+    return top[:3500]
+
+
+def submit_to_store(addon_id: str, version: str, issuer: str, secret: str):
+    """Send this version to the Firefox Add-ons store for review."""
+    q = urllib.request.quote(addon_id)
+    try:   # already sent (e.g. the release build ran again)?
+        v = amo_get(f"/addons/addon/{q}/versions/v{version}/", issuer, secret)
+        print(f"Version {version} is already on the store (status: {(v.get('file') or {}).get('status')}). Nothing to do.")
+        return
+    except Exception:
+        pass
+    print(f"Sending UDM add-on {version} to the Firefox Add-ons store…", flush=True)
+    code, up = amo_send("POST", "/addons/upload/", issuer, secret, body={"channel": "listed"},
+                        files={"upload": (f"udm-{version}.zip", store_zip(SRC))})
+    if code >= 300:
+        sys.exit(f"Mozilla refused the upload (HTTP {code}): {json.dumps(up)[:1500]}")
+    uid = up["uuid"]
+    for _ in range(90):                                   # Mozilla's automatic check, usually < 1 minute
+        if up.get("processed"):
+            break
+        time.sleep(10)
+        up = amo_get(f"/addons/upload/{uid}/", issuer, secret)
+    if not up.get("valid"):
+        msgs = [f"- {m.get('type')}: {m.get('message')}" for m in (up.get("validation") or {}).get("messages", [])
+                if m.get("type") == "error"]
+        sys.exit("Mozilla's check found problems:\n" + ("\n".join(msgs[:20]) or json.dumps(up)[:1500]))
+    code, v = amo_send("POST", f"/addons/addon/{q}/versions/", issuer, secret,
+                       body={"upload": uid, "release_notes": {"en-US": release_notes(version)}})
+    if code >= 300:
+        sys.exit(f"Mozilla refused the new version (HTTP {code}): {json.dumps(v)[:1500]}")
+    print(f"OK: version {version} sent to the store - Mozilla reviews it, then Firefox users get it automatically.")
+
+
 def main():
     tag = sys.argv[1] if len(sys.argv) > 1 else ""
     issuer = "".join(os.environ.get("AMO_JWT_ISSUER", "").split())     # ignore pasted spaces / line breaks
@@ -73,6 +170,8 @@ def main():
                  "and the JWT secret into AMO_JWT_SECRET (GitHub > Settings > Secrets and variables > Actions).")
     manifest = json.loads((SRC / "manifest.json").read_text(encoding="utf-8"))
     addon_id, version = manifest["browser_specific_settings"]["gecko"]["id"], manifest["version"]
+    if os.environ.get("AMO_CHANNEL", "listed").strip().lower() != "unlisted":
+        return submit_to_store(addon_id, version, issuer, secret)
     OUT.mkdir(exist_ok=True)
     xpi = OUT / "UDM-addon-firefox.xpi"
     signed = ROOT / "build" / "firefox-signed"
