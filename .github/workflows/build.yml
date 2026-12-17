@@ -133,7 +133,7 @@ jobs:
           git diff --exit-code -- extension-firefox || { echo "Run: python tools/build_firefox.py and commit extension-firefox/"; exit 1; }
       - name: Check with Mozilla's add-on checker
         run: npx --yes web-ext@10 lint --self-hosted --warnings-as-errors --source-dir extension-firefox
-      - name: Sign with Mozilla (installs permanently in Firefox)
+      - name: Send to the Firefox Add-ons store (Mozilla reviews it, then Firefox users get it)
         if: (github.event_name == 'release' || inputs.release_tag != '') && env.HAS_AMO_KEYS == 'true'
         continue-on-error: true          # never hold back the release because of signing
         env:
