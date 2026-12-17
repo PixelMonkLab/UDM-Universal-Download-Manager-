@@ -232,7 +232,8 @@ def main():
     if "rate limit" in str(a.get("error") or "").lower():
         print("WARN add-on update check: GitHub rate limit on this shared machine", flush=True)
     else:
-        check("add-on update check reaches GitHub", not a.get("error") and bool(a.get("latest")) and a.get("newer") is True,
+        # (only "found the newest release": while a release is being built its files aren't attached yet)
+        check("add-on update check reaches GitHub", not a.get("error") and bool(a.get("latest")),
               {k: a.get(k) for k in ("latest", "newer", "error")})
 
     # 2. YouTube video (warning only: YouTube often blocks build machines)
