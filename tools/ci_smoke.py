@@ -224,6 +224,16 @@ def main():
     size_ok = j.get("file") and os.path.getsize(j["file"]) == j.get("size")
     check("file download (pause + resume)", j.get("status") == "done" and size_ok,
           f"{j.get('status')} {j.get('filename')} {j.get('size')} bytes {j.get('error') or ''}")
+    check("download is sorted into its category folder (Compressed)",
+          bool(j.get("file")) and os.path.basename(os.path.dirname(j["file"])) == "Compressed", j.get("file"))
+
+    # 1b. the add-on's Update button: UDM finds the newest add-on on GitHub
+    a = call("/api/addon-update?browser=chrome&current=0.0.1&force=1", timeout=60)
+    if "rate limit" in str(a.get("error") or "").lower():
+        print("WARN add-on update check: GitHub rate limit on this shared machine", flush=True)
+    else:
+        check("add-on update check reaches GitHub", not a.get("error") and bool(a.get("latest")) and a.get("newer") is True,
+              {k: a.get(k) for k in ("latest", "newer", "error")})
 
     # 2. YouTube video (warning only: YouTube often blocks build machines)
     v = call("/api/download", {"url": VIDEO, "mode": "video", "quality": "360", "start": "0:00", "end": "0:15", "source": "app"}).get("job_id")

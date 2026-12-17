@@ -386,6 +386,72 @@ async function reloadIfAppHasNewer(appVersion) {
   } catch (e) {}
 }
 
+// ---------- the add-on's own updates (Settings → "Add-on updates") ----------
+// Manual installs ("Load unpacked" / temporary): the UDM app downloads the new add-on from GitHub into the
+// add-on folder, then the add-on reloads itself from it. Store installs ask their store for the update.
+const IS_FIREFOX = !!api.runtime.getURL("").startsWith("moz-extension:");
+async function installType() {
+  try { return (await api.management.getSelf()).installType; } catch (e) { return "unknown"; }
+}
+async function addonCheck(force) {
+  const mine = api.runtime.getManifest().version;
+  const out = { current: mine, install: await installType(), browser: IS_FIREFOX ? "firefox" : "chrome" };
+  try {
+    const r = await VG.call(`/api/addon-update?browser=${out.browser}&current=${encodeURIComponent(mine)}${force ? "&force=1" : ""}`, undefined, 20000);
+    Object.assign(out, { latest: r.latest, newer: !!r.newer, folder: r.folder, page: r.url });
+  } catch (e) {
+    out.problem = e.offline ? "Start the UDM app to check for add-on updates." : e.message;
+  }
+  out.ts = Date.now();
+  await api.storage.local.set({ addon_update: out });
+  return out;
+}
+async function addonUpdate() {
+  const mine = api.runtime.getManifest().version;
+  const install = await installType();
+  if (install !== "development" && api.runtime.requestUpdateCheck) {
+    // installed from a store: the store delivers it (after the store has approved the new version)
+    let r;
+    try { r = await api.runtime.requestUpdateCheck(); } catch (e) { r = { status: "error", message: e.message }; }
+    const status = Array.isArray(r) ? r[0] : (r && r.status);
+    if (status === "update_available") { setTimeout(() => api.runtime.reload(), 500); return { reloading: true }; }
+    return { store: true, status,
+             message: status === "throttled" ? "Asked too often – try again in a few minutes."
+               : "Your store doesn't have the new version yet (it's still being reviewed). It arrives by itself once approved." };
+  }
+  const browser = IS_FIREFOX ? "firefox" : "chrome";
+  const r = await VG.call("/api/addon-update", { browser, current: mine }, 180000);
+  if (!r.updated) return { upToDate: true, latest: r.latest };
+  await api.storage.local.set({ addon_updated_to: { version: r.version, folder: r.folder, from: mine, ts: Date.now() } });
+  setTimeout(() => api.runtime.reload(), 400);
+  return { reloading: true, version: r.version };
+}
+// after reloading: did the new version load? (it doesn't when the add-on was loaded from another folder)
+(async () => {
+  try {
+    const { addon_updated_to: u } = await api.storage.local.get("addon_updated_to");
+    if (!u) return;
+    const mine = api.runtime.getManifest().version;
+    if (mine === u.version) {
+      await api.storage.local.set({ addon_update_result: { ok: true, version: mine, ts: Date.now() }, addon_update: null });
+      notifyBasic("vg-addon-updated", "✅ UDM add-on updated", "Now version " + mine + ".");
+    } else if (Date.now() - u.ts < 120000) {
+      await api.storage.local.set({ addon_update_result: { ok: false, version: u.version, folder: u.folder, ts: Date.now() } });
+    }
+    await api.storage.local.remove("addon_updated_to");
+  } catch (e) {}
+})();
+// look for a new add-on version once a day and show it on the icon
+async function addonDailyCheck() {
+  const { addon_update: a } = await api.storage.local.get("addon_update");
+  if (a && a.ts && Date.now() - a.ts < 86400000) return;
+  if (!(await appIsOnline())) return;
+  const r = await addonCheck(false);
+  if (r.newer) notifyBasic("vg-addon-new", "⬆️ New UDM add-on " + r.latest, "Open UDM → Settings → Update add-on (no reinstalling needed).");
+}
+setTimeout(addonDailyCheck, 20000);
+setInterval(addonDailyCheck, 3 * 3600 * 1000);
+
 // ---------- take over browser downloads, like IDM ----------
 const handedOver = new Set();          // links we gave back to the browser (don't take them again)
 const SKIP_DEFAULT = "";   // every file type goes to UDM (a skip list can still be set in storage as catch_skip)
@@ -519,6 +585,8 @@ if (api.downloads && api.downloads.onDeterminingFilename) {
 // ---------- messages from content scripts and popup ----------
 async function handle(msg, sender) {
   switch (msg.type) {
+    case "addonCheck":  return addonCheck(!!msg.force);
+    case "addonUpdate": return addonUpdate();
     case "ping":       { const p = await VG.call("/api/ping", undefined, 3000); hello(); return p; }
     case "appJobs":    return VG.call("/api/jobs", undefined, 5000);
     case "jobAction": {

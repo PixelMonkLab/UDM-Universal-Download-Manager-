@@ -1,3 +1,8 @@
+## UDM 1.1.6 Beta
+
+- 🗂️ **Category folders**: downloads are sorted by themselves into folders inside your download folder – **Video, Music, Documents, Compressed, Programs, Images, Other** – and each folder is made the first time it's needed. Playlists and Pinterest boards go into their own folder inside Video / Music / Images. A link without a file name is sorted once UDM learns its real name. A folder you pick yourself is always kept, and *Options → Sort into category folders* turns it off.
+- ⬆️ **Update the browser add-on with one button**: *UDM add-on → Settings → Add-on updates → Update*. The UDM app downloads the new add-on from GitHub (size and SHA-256 fingerprint checked), puts it in the add-on folder and the add-on restarts with it – no removing and reinstalling. A banner and a notification tell you when a new version is out. Add-ons installed from a store update through the store.
+
 ## UDM – Universal **Download** Manager · v1.1.5 Beta
 
 ### 🆕 What's new in 1.1.5

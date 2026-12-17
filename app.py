@@ -217,8 +217,8 @@ ENGINE_PROBLEM = re.compile(r"unable to extract|failed to extract|nsig|signature
                             r"available|no video formats|http error 403|please update|update yt-dlp|is not a valid url", re.I)
 
 APP_PORT = 5757  # fixed port the browser extension talks to (5000 clashes with macOS AirPlay)
-APP_VERSION = "1.1.5-beta"
-VERSION_LABEL = "1.1.5 Beta"
+APP_VERSION = "1.1.6-beta"
+VERSION_LABEL = "1.1.6 Beta"
 PHONE_PORT = 5758  # used only when "Phone access" is switched on
 HERE = BUNDLE
 DATA_DIR = Path.home() / ".udm"
@@ -270,6 +270,7 @@ def get_settings() -> dict:
     s.setdefault("ask_save", True)             # desktop app: "Save as" window before browser downloads start
     s.setdefault("show_complete", True)        # desktop app: "Download complete" window
     s.setdefault("category_folders", {})       # a folder per category (Video, Music, Documents ...), optional
+    s.setdefault("category_subfolders", True)  # save into <download folder>/<Category>, made when needed
     return s
 
 
@@ -523,14 +524,30 @@ def clean_error(e) -> str:
 
 
 # ---------------- the download job ----------------
+CATEGORIES = ("Video", "Music", "Documents", "Compressed", "Programs", "Images", "Other")
+
+
+def category_folder(cat: str) -> Path:
+    """The folder for a category: the one set for it (Save window "Always save … here"), else a folder named
+    after it inside the download folder (Downloads/UDM/Video, …/Music, …) - unless switched off in Options."""
+    s = get_settings()
+    cf = (s.get("category_folders") or {}).get(cat)
+    if cf:
+        return Path(cf).expanduser()
+    if cat in CATEGORIES and s.get("category_subfolders", True):
+        return download_dir() / cat
+    return download_dir()
+
+
+def job_category(data: dict) -> str:
+    return data.get("category") or ("Music" if data.get("mode") == "audio" else ("Video" if data.get("kind") != "file" else "Other"))
+
+
 def job_folder(data: dict) -> str:
-    """Where a new download goes: the folder chosen for it, else the folder set for its category, else the
-    download folder."""
+    """Where a new download goes: the folder chosen for it, else its category's folder."""
     if data.get("folder"):
         return str(Path(data["folder"]).expanduser())
-    cat = data.get("category") or ("Music" if data.get("mode") == "audio" else ("Video" if data.get("kind") != "file" else ""))
-    cf = (get_settings().get("category_folders") or {}).get(cat)
-    return str(Path(cf).expanduser()) if cf else str(download_dir())
+    return str(category_folder(job_category(data)))
 
 
 ASK_SOURCES_SKIP = ("app", "phone", "list")
@@ -565,9 +582,13 @@ def new_job(data: dict) -> dict:
         "source": data.get("source") or "app",
         "request": {k: v for k, v in data.items() if k not in ("source",)},
         "kind": data.get("kind") or "video",
-        "category": data.get("category") or ("Music" if data.get("mode") == "audio" else "Video"),
+        "category": job_category(data),
         "queued_ts": time.time(),
     }
+    if not data.get("folder") and job["kind"] == "file":
+        # the real file name (so its category) is often only known once the download starts:
+        # the downloader then moves it to the right category folder before writing anything
+        job["_cat_folder"] = category_folder
     JOBS[job["id"]] = job
     return job
 
@@ -993,7 +1014,7 @@ LOCAL_HOSTS = {f"127.0.0.1:{APP_PORT}", f"localhost:{APP_PORT}", f"127.0.0.1:{PH
 LOCAL_ONLY = ("/api/update-install", "/api/open-in-browser", "/api/settings", "/api/choose-folder", "/api/open-folder", "/api/open-file", "/api/clear-history",
               "/api/phone", "/api/extension", "/api/reveal-extension", "/api/remove", "/api/delete",
               "/api/pause-all", "/api/resume-all", "/api/open-url", "/api/refresh", "/api/quit",
-              "/api/show-window", "/api/notify")
+              "/api/show-window", "/api/notify", "/api/addon-update")
 
 
 def is_local_request():
@@ -1128,14 +1149,31 @@ def phone_info() -> dict:
 
 
 # ---------------- browser add-on helper ----------------
+def addon_home(browser: str) -> Path:
+    """The folder the browser loads the manually installed add-on from (kept up to date by UDM)."""
+    return Path.home() / "UDM Add-on" / ("Firefox" if browser == "firefox" else "Chrome, Edge, Brave, Opera")
+
+
+def manifest_version(folder: Path) -> str:
+    try:
+        return json.loads((folder / "manifest.json").read_text(encoding="utf-8"))["version"]
+    except Exception:
+        return ""
+
+
 def extension_dir(browser: str) -> Path:
     name = "extension-firefox" if browser == "firefox" else "extension-chrome"
     src = HERE / name
-    if not FROZEN:
+    if not FROZEN and not addon_home(browser).exists():
         return src
     # In UDM.exe the add-on lives inside the app; copy it somewhere permanent and easy to find,
     # because the browser keeps loading it from that folder.
-    dst = Path.home() / "UDM Add-on" / ("Firefox" if browser == "firefox" else "Chrome, Edge, Brave, Opera")
+    dst = addon_home(browser)
+    if not FROZEN:
+        return dst                       # updated from GitHub with the add-on's Update button
+    import udm_update
+    if udm_update.is_newer(manifest_version(dst), manifest_version(src)):
+        return dst                       # already newer (updated from GitHub): don't put the older copy back
     try:
         def differs(f: Path) -> bool:
             t = dst / f.relative_to(src)
@@ -1150,11 +1188,105 @@ def extension_dir(browser: str) -> Path:
 
 # ---------------- API ----------------
 def bundled_addon_version() -> str:
-    """Version of the add-on files that come with this UDM (the add-on reloads itself when they're newer)."""
+    """Version of the newest add-on files UDM has - in the app, or downloaded from GitHub with the add-on's
+    Update button (the add-on reloads itself when they're newer)."""
+    import udm_update
+    best = manifest_version(BUNDLE / "extension-chrome")
+    got = manifest_version(addon_home("chrome"))
+    return got if udm_update.is_newer(got, best) else best
+
+
+# ---------------- add-on updates from GitHub ----------------
+ADDON_ASSET = {"chrome": "UDM-addon-chrome-manual.zip", "firefox": "UDM-addon-firefox.zip"}
+_ADDON_REL: dict = {"t": 0, "rel": None}
+
+
+def addon_release(force: bool = False) -> dict:
+    """The newest UDM release on GitHub (cached 10 minutes)."""
+    import udm_update
+    if force or not _ADDON_REL["rel"] or time.time() - _ADDON_REL["t"] > 600:
+        with udm_update._get(udm_update.API_URL) as r:
+            _ADDON_REL.update(rel=json.load(r), t=time.time())
+    return _ADDON_REL["rel"]
+
+
+def addon_update_info(browser: str, current: str = "", force: bool = False) -> dict:
+    import udm_update
+    rel = addon_release(force)
+    tag = rel.get("tag_name") or ""
+    asset = next((a for a in rel.get("assets") or [] if a.get("name") == ADDON_ASSET[browser]), None)
+    latest = tag.lstrip("vV").split("-")[0]
+    return {"latest": latest, "tag": tag, "current": current, "newer": bool(asset) and udm_update.is_newer(latest, current),
+            "asset": {"name": asset["name"], "url": asset["browser_download_url"], "size": asset.get("size") or 0,
+                      "digest": asset.get("digest") or ""} if asset else None,
+            "folder": str(addon_home(browser)), "url": rel.get("html_url") or udm_update.RELEASES_URL}
+
+
+def install_addon_update(browser: str, info: dict) -> str:
+    """Download the add-on from GitHub (size + SHA-256 checked), check it, and put it in the add-on folder.
+    The old files are kept until the new ones are in place, so a failure never leaves a broken add-on."""
+    import zipfile
+    import udm_update
+    zpath = udm_update.download(info["asset"])
+    work = zpath.parent / "addon"
+    with zipfile.ZipFile(zpath) as z:
+        for n in z.namelist():                                  # no "../" tricks
+            if n.startswith(("/", "\\")) or ".." in Path(n).parts:
+                raise IOError("The add-on download looks wrong - not installing it.")
+        z.extractall(work)
+    root = work if (work / "manifest.json").exists() else next((d for d in work.iterdir() if (d / "manifest.json").exists()), None)
+    if not root:
+        raise IOError("The add-on download has no manifest.json - not installing it.")
+    m = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    if "UDM" not in (m.get("name") or "") or not udm_update.is_newer(m.get("version", ""), info.get("current") or "0"):
+        raise IOError(f"The downloaded add-on ({m.get('version')}) isn't a newer UDM add-on - not installing it.")
+    dst = addon_home(browser)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    old = dst.with_name(dst.name + " (old)")
+    shutil.rmtree(old, ignore_errors=True)
+    if dst.exists():
+        dst.rename(old)
     try:
-        return json.loads((BUNDLE / "extension-chrome" / "manifest.json").read_text(encoding="utf-8"))["version"]
+        shutil.copytree(root, dst)
     except Exception:
-        return ""
+        shutil.rmtree(dst, ignore_errors=True)
+        if old.exists():
+            old.rename(dst)
+        raise
+    shutil.rmtree(old, ignore_errors=True)
+    shutil.rmtree(zpath.parent, ignore_errors=True)
+    return m["version"]
+
+
+@app.get("/api/addon-update")
+def api_addon_update_check():
+    browser = "firefox" if request.args.get("browser") == "firefox" else "chrome"
+    try:
+        info = addon_update_info(browser, request.args.get("current", ""), force=request.args.get("force") == "1")
+    except Exception as e:
+        return jsonify(error="Couldn't reach GitHub to look for updates: " + clean_error(str(e))), 502
+    info.pop("asset", None)
+    return jsonify(info)
+
+
+@app.post("/api/addon-update")
+def api_addon_update():
+    """The add-on's Update button: get its newest version from GitHub into the add-on folder, then the add-on
+    reloads itself from there - no reinstalling."""
+    d = request.get_json(force=True) or {}
+    browser = "firefox" if d.get("browser") == "firefox" else "chrome"
+    current = str(d.get("current") or "")[:20]
+    try:
+        info = addon_update_info(browser, current, force=True)
+        if not info["newer"]:
+            return jsonify(updated=False, latest=info["latest"], folder=info["folder"])
+        activity("add-on update", browser=browser, current=current, latest=info["latest"])
+        v = install_addon_update(browser, info)
+    except Exception as e:
+        activity("add-on update failed", browser=browser, error=str(e)[:200])
+        return jsonify(error="The add-on update didn't work: " + clean_error(str(e))), 500
+    activity("add-on updated", browser=browser, version=v, folder=info["folder"])
+    return jsonify(updated=True, version=v, folder=info["folder"])
 
 
 @app.get("/api/ping")
@@ -1239,7 +1371,7 @@ def api_set_settings():
         except Exception as e:
             return jsonify(error=f"Can't save to that folder: {e}"), 400
         s["download_dir"] = str(d)
-    for k in ("resume_on_start", "close_to_tray", "notify", "auto_update_check", "ask_save", "show_complete"):
+    for k in ("resume_on_start", "close_to_tray", "notify", "auto_update_check", "ask_save", "show_complete", "category_subfolders"):
         if k in data:
             s[k] = bool(data[k])
     for k, lo, hi in (("max_concurrent", 1, 10), ("connections", 1, 16), ("speed_limit_kbps", 0, 10_000_000)):
@@ -1435,7 +1567,8 @@ def api_download_list():
     if not items:
         return jsonify(error="Choose at least one item."), 400
     title = safe_name(data.get("title") or "") or "Playlist"
-    folder = Path(data.get("folder") or download_dir()).expanduser() / title
+    cat = "Images" if data.get("kind") == "board" else ("Music" if data.get("mode") == "audio" else "Video")
+    folder = (Path(data["folder"]).expanduser() if data.get("folder") else category_folder(cat)) / title
     folder.mkdir(parents=True, exist_ok=True)
     numbered = bool(data.get("numbered", data.get("kind") == "playlist"))
     width = max(2, len(str(max(int(x.get("n") or 0) for x in items))))
@@ -1504,7 +1637,10 @@ def api_confirm(job_id):
         activity("download cancelled before start", job=job_id)
         return jsonify(ok=True)
     if d.get("folder"):
-        job["folder"] = str(Path(d["folder"]).expanduser())
+        chosen = str(Path(d["folder"]).expanduser())
+        if chosen != job["folder"] or (d.get("category") and d["category"] != job.get("category")):
+            job.pop("_cat_folder", None)          # the user picked this: keep it exactly
+        job["folder"] = chosen
         Path(job["folder"]).mkdir(parents=True, exist_ok=True)
     if d.get("category"):
         job["category"] = data["category"] = d["category"]
