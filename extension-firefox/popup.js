@@ -17,6 +17,64 @@ function fmtDur(s) { s = Math.round(s); const h = Math.floor(s / 3600), m = Math
 
 const manifest = api.runtime.getManifest();
 $("ver").textContent = "v" + VG.VERSION_LABEL;
+
+// ---------- add-on updates (from GitHub through the UDM app, or from the store) ----------
+const MINE = VG.api.runtime.getManifest().version;
+function paintUpdate(a, result) {
+  $("updVer").textContent = "you have " + MINE;
+  const btn = $("updBtn");
+  show("updHelp", false);
+  if (result && !result.ok) {
+    $("updMsg").textContent = `Version ${result.version} was downloaded, but your browser loads the add-on from another folder.`;
+    $("updHelp").textContent = "";
+    $("updHelp").append(`Remove UDM from the browser's add-ons page and load it once from: ${result.folder} – from then on this button updates it. `);
+    const c = el("button", "link", "Copy the location");
+    c.onclick = () => { navigator.clipboard.writeText(result.folder); c.textContent = "Copied ✓"; };
+    $("updHelp").append(c);
+    show("updHelp", true);
+  } else if (result && result.ok && Date.now() - result.ts < 600000) {
+    $("updMsg").textContent = `✅ Updated to ${result.version}.`;
+  } else if (!a) {
+    $("updMsg").textContent = "Checking…";
+  } else if (a.problem) {
+    $("updMsg").textContent = a.problem;
+  } else if (a.newer) {
+    $("updMsg").innerHTML = "";
+    $("updMsg").append("New version ", el("b", "", a.latest), " is out on GitHub.");
+  } else {
+    $("updMsg").textContent = `✓ You have the newest version (${a.latest || MINE}).`;
+  }
+  const newer = !!(a && a.newer);
+  btn.disabled = !newer;
+  btn.textContent = newer ? `⬆️ Update to ${a.latest}` : "⬆️ Update add-on";
+  show("updBanner", newer);
+  if (newer) $("updBannerV").textContent = a.latest;
+}
+async function loadUpdate(force) {
+  const st = await VG.api.storage.local.get(["addon_update", "addon_update_result"]);
+  paintUpdate(st.addon_update, st.addon_update_result);
+  if (force || !st.addon_update || Date.now() - (st.addon_update.ts || 0) > 3600000) {
+    try { paintUpdate(await VG.send({ type: "addonCheck", force }), st.addon_update_result); } catch (e) {}
+  }
+}
+async function doUpdate() {
+  $("updBtn").disabled = true; $("updBannerBtn").disabled = true;
+  $("updMsg").textContent = "Downloading the new add-on from GitHub…";
+  try {
+    const r = await VG.send({ type: "addonUpdate" });
+    if (r.reloading) $("updMsg").textContent = "Installed – the add-on restarts now. Open UDM again in a moment.";
+    else if (r.upToDate) $("updMsg").textContent = `✓ You have the newest version (${r.latest}).`;
+    else if (r.store) $("updMsg").textContent = r.message;
+  } catch (e) {
+    $("updMsg").textContent = e.message || String(e);
+    $("updBtn").disabled = false;
+  }
+  $("updBannerBtn").disabled = false;
+}
+$("updBtn").onclick = doUpdate;
+$("updBannerBtn").onclick = doUpdate;
+$("updCheck").onclick = () => { $("updMsg").textContent = "Checking…"; loadUpdate(true); };
+loadUpdate(false);
 $("ver2").textContent = VG.VERSION_LABEL;
 
 /* ---------------- tabs ---------------- */

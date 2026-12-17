@@ -462,13 +462,25 @@ class AddUrlDialog(QDialog):
             if files:
                 API.post("/api/fetch", {"url": "\n".join(files), "filename": self.name.text().strip(),
                                         "connections": self.conn.currentData(), "referer": self.ref.text().strip(),
-                                        "folder": self.folder.text().strip(), "start_paused": later, "source": "app"})
+                                        "folder": chosen_folder(self.folder.text()), "start_paused": later, "source": "app"})
             self.accept()
         except Exception as e:
             self.err.setText(str(e))
 
 
 CATEGORY_NAMES = ["Video", "Music", "Documents", "Compressed", "Programs", "Images", "Other"]
+
+
+def chosen_folder(text: str):
+    """The folder typed / picked in a window, or None when it's just the download folder: then UDM sorts the
+    download into its category folder (Video, Music, Documents …) by itself."""
+    t = (text or "").strip()
+    base = core.get_settings().get("download_dir", "")
+    try:
+        same = not t or Path(t).expanduser().resolve() == Path(base).expanduser().resolve()
+    except Exception:
+        same = t == base
+    return None if same else t
 CATEGORY_ICONS = {"Video": "🎬", "Music": "🎵", "Documents": "📄", "Compressed": "🗜️", "Programs": "💿",
                   "Images": "🖼️", "Other": "📦"}
 
@@ -584,6 +596,14 @@ class SaveDialog(QDialog):
         self.remember.setText(f"Always save {c} downloads in this folder")
         if self.cat_folders.get(c):
             self.folder.setCurrentText(self.cat_folders[c])
+        elif core.get_settings().get("category_subfolders", True) and self.auto_folder():
+            self.folder.setCurrentText(str(Path(core.get_settings().get("download_dir", "")) / c))
+
+    def auto_folder(self) -> bool:
+        """Is the folder box still one UDM proposed (download folder or one of its category folders)?"""
+        base = Path(core.get_settings().get("download_dir", ""))
+        cur = self.folder.currentText().strip()
+        return not cur or cur in [str(base)] + [str(base / c) for c in CATEGORY_NAMES]
 
     def browse(self):
         d = QFileDialog.getExistingDirectory(self, "Save to", self.folder.currentText())
@@ -1071,7 +1091,7 @@ class VideoDialog(QDialog):
                 "cookies": self.login.currentData(), "mac_compat": self.compat.isChecked(),
                 "numbered": self.l_numbered.isChecked(), "save_thumbnail": self.cover.isChecked(),
                 "embed_cover": self.embed.isChecked(), "subtitles": self.subs.currentData(), "source": "app",
-                "folder": self.save_to.text().strip() or None}
+                "folder": chosen_folder(self.save_to.text())}
         try:
             API.post("/api/download-list", body)
         except Exception as e:
@@ -1126,7 +1146,7 @@ class VideoDialog(QDialog):
                 "start": start, "end": end, "precise": self.precise.isChecked(),
                 "filename": self.fname.text().strip(), "referer": self.ref.text().strip(), "source": "app",
                 "title": (self.info or {}).get("title") or "", "thumbnail": (self.info or {}).get("thumbnail") or "",
-                "folder": self.save_to.text().strip() or None}
+                "folder": chosen_folder(self.save_to.text())}
         try:
             API.post("/api/download", body)
         except Exception as e:
@@ -1226,6 +1246,9 @@ class OptionsDialog(QDialog):
         row.addWidget(self.folder)
         row.addWidget(pick)
         f.addRow("Save downloads to:", row)
+        self.catdirs = QCheckBox("Sort into category folders: Video, Music, Documents, Programs … (made when needed)")
+        self.catdirs.setChecked(bool(s.get("category_subfolders", True)))
+        f.addRow("", self.catdirs)
         self.maxc = QSpinBox()
         self.maxc.setRange(1, 10)
         self.maxc.setValue(int(s.get("max_concurrent", 3)))
@@ -1288,7 +1311,8 @@ class OptionsDialog(QDialog):
                                        "resume_on_start": self.resume.isChecked(), "close_to_tray": self.tray.isChecked(),
                                        "start_at_login": self.login.isChecked(), "notify": self.notify.isChecked(),
                                        "auto_update_check": self.upd.isChecked(), "ask_save": self.ask.isChecked(),
-                                       "show_complete": self.done_win.isChecked()})
+                                       "show_complete": self.done_win.isChecked(),
+                                       "category_subfolders": self.catdirs.isChecked()})
             self.accept()
         except Exception as e:
             self.err.setText(str(e))

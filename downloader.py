@@ -194,6 +194,10 @@ def run_file_download(job: dict, headers: dict, folder: Path, connections: int, 
         filename = safe_filename(job.get("custom_name") or info["filename"])
         if job.get("custom_name") and "." not in job["custom_name"] and "." in info["filename"]:
             filename += "." + info["filename"].rsplit(".", 1)[-1]
+        if callable(job.get("_cat_folder")) and category_for(filename) != job.get("category"):
+            # the real name says it's e.g. a Program, not "Other": use that category's folder
+            folder = Path(job["_cat_folder"](category_for(filename)))
+            job["folder"] = str(folder)
         folder.mkdir(parents=True, exist_ok=True)
         part = _reserve_part(folder, filename)
         segs = _plan(size, ranges, connections)

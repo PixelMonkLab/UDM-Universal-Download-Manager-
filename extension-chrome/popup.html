@@ -3,7 +3,7 @@
 <title>UDM</title><link rel="stylesheet" href="popup.css"></head>
 <body>
   <header>
-    <img src="icons/48.png" alt=""><b>U<span>DM</span></b><span class="ver" id="ver">v1.1.5 Beta</span>
+    <img src="icons/48.png" alt=""><b>U<span>DM</span></b><span class="ver" id="ver">v1.1.6 Beta</span>
     <span id="status" class="status">checking…</span>
     <span class="hbtns">
       <button id="dockBtn" class="icon" title="Dock in the side panel">⧉</button>
@@ -29,6 +29,11 @@
     <b>One more step</b>
     <p>Allow the add-on to talk to the UDM app on your computer and to spot videos on pages.</p>
     <button id="grant">Allow access</button>
+  </section>
+
+  <section id="updBanner" class="card upd hidden">
+    <span>⬆️ <b>New add-on version <span id="updBannerV"></span></b> – update in one click, no reinstalling.</span>
+    <button id="updBannerBtn">Update</button>
   </section>
 
   <!-- DOWNLOAD TAB -->
@@ -91,6 +96,15 @@
 
   <!-- SETTINGS TAB -->
   <section id="tab-set" class="tab hidden">
+    <div class="card" id="updCard">
+      <div class="rowhead"><b>Add-on updates</b><span class="muted" id="updVer"></span></div>
+      <p id="updMsg" class="muted" style="margin:4px 0 8px">Checking…</p>
+      <div class="row">
+        <button id="updBtn">⬆️ Update add-on</button>
+        <button id="updCheck" class="ghost">Check now</button>
+      </div>
+      <p id="updHelp" class="muted hidden" style="margin-top:6px"></p>
+    </div>
     <div class="card">
       <b>Where UDM opens</b>
       <label class="chk"><input type="checkbox" id="dock"> <span id="dockLbl">Open in the side panel (docked) when I click the UDM icon</span></label>
@@ -130,7 +144,7 @@
       <p class="muted" id="appInfo">–</p>
       <div class="row"><button id="folder" class="ghost">📂 Downloads folder</button><button id="app" class="ghost">Open app</button></div>
       <div class="row"><button id="phone" class="ghost">📱 Use on phone</button></div>
-      <p class="muted" style="margin-top:8px">UDM <span id="ver2">1.1.5 Beta</span> · Only download content you own or have permission to save.</p>
+      <p class="muted" style="margin-top:8px">UDM <span id="ver2">1.1.6 Beta</span> · Only download content you own or have permission to save.</p>
     </div>
   </section>
 
