@@ -1,0 +1,49 @@
+# GitHub's free Mac machines are sometimes all busy, and then a Mac build is cancelled
+# ("The job was not acquired by Runner"). This checks every 30 minutes and restarts it,
+# until the newest release has both Mac downloads.
+name: Retry Mac builds
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restart cancelled Mac builds of the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          rel=$(gh api "repos/$REPO/releases?per_page=1" --jq '.[0] | select(.draft == false)')
+          [ -n "$rel" ] || { echo "No published release."; exit 0; }
+          tag=$(jq -r .tag_name <<<"$rel")
+          assets=$(jq -r '[.assets[].name] | join(" ")' <<<"$rel")
+          missing=""
+          for a in UDM-Mac-Intel.zip UDM-Mac-AppleSilicon.zip; do
+            case " $assets " in *" $a "*) ;; *) missing="$missing $a";; esac
+          done
+          [ -n "$missing" ] || { echo "$tag has both Mac downloads."; exit 0; }
+          echo "$tag is missing:$missing"
+          # the newest build run for this release (published, or started by hand for it)
+          run=$(gh api "repos/$REPO/actions/workflows/build.yml/runs?per_page=30" \
+                --jq "[.workflow_runs[] | select(.event == \"release\" or .event == \"workflow_dispatch\")
+                       | select(.head_branch == \"$tag\" or .display_title == \"$tag\" or .event == \"workflow_dispatch\")][0]")
+          [ -n "$run" ] || { echo "No build run found."; exit 0; }
+          id=$(jq -r .id <<<"$run"); status=$(jq -r .status <<<"$run")
+          if [ "$status" != "completed" ]; then echo "Build $id is still running ($status)."; exit 0; fi
+          cancelled=$(gh api "repos/$REPO/actions/runs/$id/jobs" \
+                --jq '[.jobs[] | select((.name | test("Mac")) and .conclusion == "cancelled")] | length')
+          if [ "$cancelled" -gt 0 ]; then
+            echo "Restarting $cancelled cancelled Mac build(s) in run $id."
+            gh run rerun "$id" --failed -R "$REPO"
+          else
+            echo "Run $id has no cancelled Mac build (a real failure needs a look)."
+          fi
